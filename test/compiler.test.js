@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { compile, parse } from '../src/compiler/index.js';
 import { freeIdentifiers, definedNames, findBlockEnd } from '../src/compiler/foreign.js';
 
-const js = (src) => compile(src, { file: 't.krasl' }).code;
+const js = (src, opts = {}) => compile(src, { file: 't.krasl', ...opts }).code;
 
 test('let/var compile to const/let', () => {
   const c = js('let a = 1\nvar b = 2\nb += a');
@@ -78,4 +78,30 @@ test('source maps are produced', () => {
   const r = compile('let a = 1\nprint(a)', { file: 'm.krasl' });
   assert.equal(r.map.version, 3);
   assert.ok(r.map.mappings.length > 0);
+});
+
+test('jsx blocks compile to createElement and import the jsx runtime', () => {
+  const c = js("fn Hi(p) {\n  let n = 2\n  jsx { <p className=\"x\">it's {n}</p> }\n}");
+  assert.match(c, /import \* as __jsx from "react"/);
+  assert.match(c, /return \(__jsx\.createElement\('p'/);
+  assert.match(js('let e = tsx`<b>{1 as number}</b>`', { jsxImportSource: 'preact' }), /from "preact"/);
+});
+
+test('Python format-spec mini-language', async () => {
+  const { fmtSpec } = await import('../src/runtime/core.js');
+  assert.equal(fmtSpec(1234567.891, ',.2f'), '1,234,567.89');
+  assert.equal(fmtSpec(-7, '+05'), '-0007');
+  assert.equal(fmtSpec('hi', '*^6'), '**hi**');
+  assert.equal(fmtSpec(255, '#x'), '0xff');
+});
+
+test('module bindings may shadow builtins', () => {
+  assert.match(js('let d = {a: 1}\nlet values = values(d)'), /const values = __k\.builtins\.values\(d\)/);
+});
+
+test('functions with R bodies are awaited in browser builds', () => {
+  const c = js('fn m(xs) r { mean(xs) }\nfn g(x) { m(x) }\nprint(g([1]))', { asyncLangs: ['r'] });
+  assert.match(c, /async function g/);
+  assert.match(c, /\(await m\(x\)\)/);
+  assert.match(c, /return \(await __m\.x\(0, \[xs\]\)\)\.r/);
 });

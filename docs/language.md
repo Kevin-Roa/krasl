@@ -30,7 +30,7 @@ Inside `()`, `[]` and dict braces, newlines are ignored.
 | dicts | `{name: "Ada", "key with space": 1, [computed]: 2, shorthand, ...other}` |
 | ranges | `0..10` (exclusive), `0..=10` (inclusive), `(0..100).step(5)` |
 
-String interpolation accepts any expression, plus an optional Python-style format spec: `"{price:.2f}"`, `"{ratio:.1%}"`, `"{n:>8}"`, `"{name:<10}"`, `"{x:^9}"`, `"{n:x}"`, `"{n:b}"`, `"{big:e}"`. Write `\{` for a literal brace.
+String interpolation accepts any expression, plus an optional format spec in Python's mini-language (`[[fill]align][sign][#][0][width][,|_][.precision][type]`): `"{price:.2f}"`, `"{total:,}"`, `"{ratio:.1%}"`, `"{n:>8}"`, `"{name:*^10}"`, `"{delta:+.3f}"`, `"{n:08.2f}"`, `"{n:#x}"`, `"{n:b}"`, `"{big:.2e}"`. Write `\{` for a literal brace.
 
 ## Bindings
 

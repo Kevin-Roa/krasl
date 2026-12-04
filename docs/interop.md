@@ -12,7 +12,7 @@ Krasl treats JavaScript, TypeScript, Python, R and Lua as dialects you can switc
 | **function body** `fn f(a, b) lang { code }` | defines a Krasl function implemented in `lang` | — |
 | **module** `use lang spec ...` | imports a package or file | — |
 
-The language tags are `py` (or `python`), `r`, `lua`, `js` (or `javascript`) and `ts` (or `typescript`).
+The language tags are `py` (or `python`), `r`, `lua`, `js` (or `javascript`), `ts` (or `typescript`), and `jsx`/`tsx` for JavaScript or TypeScript with JSX markup (see [React & JSX](react.md)).
 
 ```krasl
 py> import math                       # line, statement

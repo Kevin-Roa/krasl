@@ -241,6 +241,8 @@ export class Lexer {
   tryForeign(word, j, start) {
     const s = this.src;
     const lang = LANG_ALIASES[word];
+    const jsx = word === 'jsx' || word === 'tsx';
+    const sl = jsx ? word : lang; // scanner language (JSX-aware for jsx/tsx)
     // line form: tag immediately followed by '>' and whitespace
     if (s[j] === '>' && (s[j + 1] === ' ' || s[j + 1] === '\t' || s[j + 1] === '\n' || j + 1 >= s.length)) {
       const lineStart = this.lineStarts[this.loc(start).line - 1];
@@ -249,13 +251,13 @@ export class Lexer {
       let end = s.indexOf('\n', k); if (end < 0) end = s.length;
       let code = s.slice(k, end);
       // `{ r> x }` on one line: the foreign line ends at an unmatched closing brace
-      const probe = scanForeign(lang, code, 0, { stopAtClose: true, stopAtAnyClose: true });
+      const probe = scanForeign(sl, code, 0, { stopAtClose: true, stopAtAnyClose: true });
       if (!probe.unterminated) { end = k + probe.end; code = code.slice(0, probe.end); }
       const lineAt = (from) => { let e = s.indexOf('\n', from); if (e < 0) e = s.length; return [s.slice(from, e), e]; };
       // continuation: unbalanced brackets, trailing backslash, or the indented suite of a python compound statement
       while (end < s.length) {
         const trimmed = code.replace(/[ \t]+$/, '');
-        if (bracketDepth(lang, code) > 0 || trimmed.endsWith('\\')) {
+        if (bracketDepth(sl, code) > 0 || trimmed.endsWith('\\')) {
           const [ln, e] = lineAt(end + 1); code += '\n' + ln; end = e; continue;
         }
         if (lang === 'py' && /:[ \t]*(#.*)?$/m.test(code)) {
@@ -268,7 +270,7 @@ export class Lexer {
       this.pos = end;
       const lines = code.split('\n');
       const body = [lines[0].trim(), ...lines.slice(1).map((l) => l.slice(Math.min(baseIndent, /^[ \t]*/.exec(l)[0].length)))].join('\n');
-      return this.mk('foreign', { lang, mode: 'line', code: body }, start);
+      return this.mk('foreign', { lang, jsx, mode: 'line', code: body }, start);
     }
     // inline form: tag`code`
     if (s[j] === '`') {
@@ -276,20 +278,20 @@ export class Lexer {
       while (k < s.length && s[k] !== '`') { if (s[k] === '\\' && s[k + 1] === '`') { code += '`'; k += 2; } else code += s[k++]; }
       if (k >= s.length) throw this.error('unterminated inline foreign expression', start);
       this.pos = k + 1;
-      return this.mk('foreign', { lang, mode: 'inline', code }, start);
+      return this.mk('foreign', { lang, jsx, mode: 'inline', code }, start);
     }
     // block form: tag { ... }
     if (!this.noForeignBlock) {
       let k = j;
       while (s[k] === ' ' || s[k] === '\t') k++;
       if (s[k] === '{') {
-        const close = findBlockEnd(lang, s, k + 1);
+        const close = findBlockEnd(sl, s, k + 1);
         if (close < 0) throw this.error(`unterminated ${word} block (no matching '}')`, start);
         this.pos = close + 1;
         const rawCode = s.slice(k + 1, close);
         const code = dedent(rawCode);
         const firstNonWs = k + 1 + (/^s*/.exec(rawCode)[0].length);
-        return this.mk('foreign', { lang, mode: 'block', code, line0: this.loc(firstNonWs).line }, start);
+        return this.mk('foreign', { lang, jsx, mode: 'block', code, line0: this.loc(firstNonWs).line }, start);
       }
     }
     return null;

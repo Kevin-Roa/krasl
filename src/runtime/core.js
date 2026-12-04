@@ -44,12 +44,21 @@ export function writeOut(s, fd = 1) { (fd === 2 ? host.writeErr : host.writeOut)
 // ------------------------------------------------------------------ modules
 let nextModId = 1;
 class ModuleCtx {
-  constructor(url, blocks, uses) {
+  constructor(url, blocks, uses, files) {
     this.id = nextModId++;
     this.url = url;
     this.file = host.fileOf(url);
     this.blocks = blocks;
     this.uses = uses || [];
+    this.files = files || null; // source text of foreign files embedded by a bundler plugin
+  }
+  // source text for a relative foreign file spec, when it is embedded or the host fetches sources itself
+  source(spec) {
+    if (this.files && this.files[spec] != null) return this.files[spec];
+    if (host.inlineFiles && /^\.{1,2}\//.test(spec) && host.readFile) {
+      try { return host.readFile(new URL(spec, this.url).href); } catch { return null; }
+    }
+    return null;
   }
   // execute foreign block i with input values
   x(i, vals) {
@@ -63,7 +72,7 @@ class ModuleCtx {
     return r;
   }
 }
-export function module(url, blocks, uses) { return new ModuleCtx(url, blocks, uses); }
+export function module(url, blocks, uses, files) { return new ModuleCtx(url, blocks, uses, files); }
 let anonMod = null;
 function anon() { return anonMod || (anonMod = new ModuleCtx(host.cwdUrl || 'krasl:repl', [])); }
 export { ModuleCtx };
@@ -449,7 +458,7 @@ function show(x, quote, depth, seen) {
     case 'number': return fmtNum(x);
     case 'boolean': return x ? 'true' : 'false';
     case 'undefined': return 'nil';
-    case 'bigint': return `${x}n`;
+    case 'bigint': return quote ? `${x}n` : String(x);
     case 'symbol': return x.toString();
   }
   if (x === null) return 'nil';
@@ -496,29 +505,53 @@ function show(x, quote, depth, seen) {
 
 // "{x:.2f}" style format specs (subset of Python's mini-language)
 export function fmtSpec(v, spec) {
-  const m = /^([<>^])?(\d+)?(?:\.(\d+))?([a-z%])?$/.exec(spec);
+  const m = /^(?:(.)?([<>=^]))?([+\- ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?$/.exec(spec);
   if (!m) return fmt(v);
-  const [, align, width, prec, type] = m;
-  let s;
-  if (typeof v === 'number') {
-    if (type === 'f') s = v.toFixed(prec !== undefined ? +prec : 6);
-    else if (type === 'e') s = v.toExponential(prec !== undefined ? +prec : 6);
-    else if (type === '%') s = (v * 100).toFixed(prec !== undefined ? +prec : 0) + '%';
-    else if (type === 'x') s = Math.trunc(v).toString(16);
-    else if (type === 'b') s = Math.trunc(v).toString(2);
-    else if (type === 'd') s = String(Math.trunc(v));
-    else if (prec !== undefined) s = Number(v.toPrecision(+prec)).toString();
-    else s = fmt(v);
-  } else s = fmt(v);
-  if (width) {
-    const w = +width;
-    const a = align || (typeof v === 'number' ? '>' : '<');
-    if (s.length < w) {
-      const pad = w - s.length;
-      if (a === '<') s = s + ' '.repeat(pad);
-      else if (a === '>') s = ' '.repeat(pad) + s;
-      else s = ' '.repeat(pad >> 1) + s + ' '.repeat(pad - (pad >> 1));
+  let [, fill, align, sign, alt, zero, width, group, prec, type] = m;
+  const isNum = typeof v === 'number' || typeof v === 'bigint';
+  if (zero && !align) { fill = '0'; align = '='; }
+  fill = fill || ' ';
+  let s, neg = false;
+  if (isNum && type !== 's') {
+    const big = typeof v === 'bigint';
+    neg = big ? v < 0n : (v < 0 || Object.is(v, -0));
+    const a = big ? (neg ? -v : v) : Math.abs(v);
+    const p = prec !== undefined ? +prec : undefined;
+    const int = (radix) => (big ? a.toString(radix) : Math.trunc(a).toString(radix));
+    switch (type) {
+      case 'f': case 'F': s = Number(a).toFixed(p ?? 6); break;
+      case 'e': case 'E': s = Number(a).toExponential(p ?? 6).replace(/e([+-])(\d)$/, 'e$10$2'); break;
+      case '%': s = (Number(a) * 100).toFixed(p ?? 6) + '%'; break;
+      case 'x': case 'X': s = (alt ? '0x' : '') + int(16); break;
+      case 'o': s = (alt ? '0o' : '') + int(8); break;
+      case 'b': s = (alt ? '0b' : '') + int(2); break;
+      case 'c': s = String.fromCodePoint(Number(a)); break;
+      case 'd': case 'n': s = int(10); break;
+      case 'g': case 'G': s = String(Number(Number(a).toPrecision(p || 6))); break;
+      default: s = p !== undefined && !big ? String(Number(a.toPrecision(p))) : (big ? a.toString() : fmtNum(a));
     }
+    if (type === 'E' || type === 'G' || type === 'X' || type === 'F') s = s.toUpperCase();
+    if (group) {
+      const [ip, ...rest] = s.split('.');
+      const grouped = /^\d+$/.test(ip) ? ip.replace(/\B(?=(\d{3})+(?!\d))/g, group) : ip;
+      s = [grouped, ...rest].join('.');
+    }
+    const signStr = neg ? '-' : sign === '+' ? '+' : sign === ' ' ? ' ' : '';
+    if (width && align === '=') {
+      const padN = Math.max(0, +width - s.length - signStr.length);
+      return signStr + fill.repeat(padN) + s;
+    }
+    s = signStr + s;
+  } else {
+    s = fmt(v);
+    if (prec !== undefined) s = s.slice(0, +prec);
+  }
+  if (width && s.length < +width) {
+    const pad = +width - s.length;
+    const a = align && align !== '=' ? align : (isNum ? '>' : '<');
+    if (a === '<') s = s + fill.repeat(pad);
+    else if (a === '>') s = fill.repeat(pad) + s;
+    else s = fill.repeat(pad >> 1) + s + fill.repeat(pad - (pad >> 1));
   }
   return s;
 }
@@ -739,9 +772,17 @@ export const builtins = {
     isalpha() { return /^[A-Za-z]+$/.test(this); },
     lines() { return this.split(/\r?\n/); },
     words() { return this.trim().split(/\s+/).filter(Boolean); },
+    join(items) { return Array.from(items, (x) => (typeof x === 'string' ? x : fmt(x))).join(String(this)); },
+    count(sub) { if (!sub) return this.length + 1; let n = 0, i = 0; while ((i = this.indexOf(sub, i)) >= 0) { n++; i += sub.length; } return n; },
+    find(sub, start = 0) { return this.indexOf(sub, start); },
+    isspace() { return /^\s+$/.test(this); },
+    zfill(w) { const neg = this[0] === '-'; const d = neg ? this.slice(1) : String(this); return (neg ? '-' : '') + d.padStart(w - (neg ? 1 : 0), '0'); },
+    ljust(w, c = ' ') { return this.padEnd(w, c); },
+    rjust(w, c = ' ') { return this.padStart(w, c); },
+    center(w, c = ' ') { const t = Math.max(0, w - this.length), l = Math.floor(t / 2); return c.repeat(l) + this + c.repeat(t - l); },
   };
   for (const [name, fn] of Object.entries(methods)) {
     if (!(name in String.prototype)) Object.defineProperty(String.prototype, name, { value: fn, writable: true, configurable: true, enumerable: false });
   }
-  function escapeRe(s) { return s.replace(/[\\]^-]/g, '\$&'); }
+  function escapeRe(s) { return s.replace(/[\\\]^-]/g, '\\$&'); }
 })();

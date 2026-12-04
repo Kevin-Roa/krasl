@@ -5,9 +5,14 @@ import { transform as sucraseTransform } from 'sucrase';
 
 export { parse } from './parser.js';
 export { KraslSyntaxError } from './lexer.js';
+export { findBlockEnd, LANG_ALIASES } from './foreign.js';
 
-export function tsTransform(code) {
-  return sucraseTransform(code, { transforms: ['typescript'], disableESTransforms: true, keepUnusedImports: true }).code;
+export function tsTransform(code, { ts = true, jsx = false } = {}) {
+  const transforms = [...(ts ? ['typescript'] : []), ...(jsx ? ['jsx'] : [])];
+  return sucraseTransform(code, {
+    transforms, disableESTransforms: true, keepUnusedImports: true, production: true,
+    jsxRuntime: 'classic', jsxPragma: '__jsx.createElement', jsxFragmentPragma: '__jsx.Fragment',
+  }).code;
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';

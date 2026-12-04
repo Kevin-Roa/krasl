@@ -9,6 +9,7 @@
 export const LANG_ALIASES = {
   js: 'js', javascript: 'js',
   ts: 'ts', typescript: 'ts',
+  jsx: 'js', tsx: 'ts',
   py: 'py', python: 'py',
   r: 'r',
   lua: 'lua',
@@ -38,6 +39,7 @@ const isIdChar = (c) => /[A-Za-z0-9_$À-￿]/.test(c);
  * opts.stopAtClose: stop at the first unmatched '}' (used to find the end of a block).
  */
 export function scanForeign(lang, src, start = 0, opts = {}) {
+  const jsx = opts.jsx || lang === 'jsx' || lang === 'tsx';
   lang = LANG_ALIASES[lang] || lang;
   const tokens = [];
   let i = start;
@@ -53,7 +55,7 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
 
   // scan an interpolated expression region (f-string braces / JS ${}) recursively
   const scanInterp = (from) => {
-    const sub = scanForeign(lang === 'ts' ? 'js' : lang, src, from, { stopAtClose: true, inner: true });
+    const sub = scanForeign(lang === 'ts' ? 'js' : lang, src, from, { stopAtClose: true, inner: true, jsx });
     for (const t of sub.tokens) if (t.t === 'id') tokens.push({ ...t, interp: true });
     return sub.end + 1; // skip '}'
   };
@@ -146,6 +148,11 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
         continue;
       }
     } else { // js / ts
+      if (jsx && c === '<' && /[A-Za-z>]/.test(c2 || '') && (lastSig === '' || '(,=:[!&|?{};>'.includes(lastSig) ||
+          /^(return|yield|await|default|case|else|do)$/.test(lastWord))) {
+        const r = skipJsx(src, i, (from) => scanInterp(from));
+        if (r > 0) { i = r; lastSig = 'a'; lastWord = ''; continue; }
+      }
       if (c === '"' || c === "'") {
         const q = c; i++;
         while (i < n && src[i] !== q && src[i] !== '\n') { if (src[i] === '\\') i++; i++; }
@@ -233,6 +240,56 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
     i += op.length;
   }
   return { tokens, end: i, depth, unterminated: !!opts.stopAtClose };
+}
+
+/**
+ * Skip a JSX element starting at `i` (which points at '<'). Embedded `{expr}` regions are handed to
+ * `interp(from)` which returns the index just past the closing brace. Returns the end index, or -1.
+ */
+function skipJsx(src, i, interp) {
+  const n = src.length;
+  // parse one element (opening tag through matching close); returns end index
+  const element = (k) => {
+    k++; // '<'
+    if (src[k] === '>') { // fragment
+      return children(k + 1, '');
+    }
+    const m = /^[A-Za-z_$][\w$.:-]*/.exec(src.slice(k, k + 200));
+    if (!m) return -1;
+    const name = m[0];
+    k += name.length;
+    // attributes
+    while (k < n) {
+      const c = src[k];
+      if (c === '/' && src[k + 1] === '>') return k + 2;
+      if (c === '>') return children(k + 1, name);
+      if (c === '"' || c === "'") { const j = src.indexOf(c, k + 1); if (j < 0) return -1; k = j + 1; continue; }
+      if (c === '{') { k = interp(k + 1); continue; }
+      if (c === '<') { const e = element(k); if (e < 0) return -1; k = e; continue; } // generic-ish edge
+      k++;
+    }
+    return -1;
+  };
+  const children = (k, name) => {
+    while (k < n) {
+      const c = src[k];
+      if (c === '{') { k = interp(k + 1); continue; }
+      if (c === '<') {
+        if (src[k + 1] === '/') {
+          const j = src.indexOf('>', k);
+          if (j < 0) return -1;
+          void name;
+          return j + 1;
+        }
+        const e = element(k);
+        if (e < 0) return -1;
+        k = e; continue;
+      }
+      k++;
+    }
+    return -1;
+  };
+  return element(i);
 }
 
 /** Find end of a `{ ... }` foreign block. `start` is just after the opening brace. Returns index of the closing brace. */
@@ -465,11 +522,11 @@ function bracketDelta(line) {
 }
 
 /** Does a block of foreign JS/TS code consist of a single expression? (used for `js { expr }` in expression position) */
-export function isSingleJsExpression(code) {
+export function isSingleJsExpression(code, jsx = false) {
   const t = code.trim();
   if (!t) return false;
-  if (/^(let|const|var|function|class|if|for|while|return|throw|try|switch|import|export|do)\b/.test(t)) return false;
-  const { tokens } = scanForeign('js', t, 0);
+  if (/^(let|const|var|function|class|if|for|while|return|throw|try|switch|import(?![.(])|export|do)\b/.test(t)) return false;
+  const { tokens } = scanForeign(jsx ? 'jsx' : 'js', t, 0);
   for (const tok of tokens) {
     if (tok.depth === 0 && tok.t === 'op' && tok.v === ';') {
       // allow a trailing semicolon only
@@ -480,4 +537,27 @@ export function isSingleJsExpression(code) {
     }
   }
   return true;
+}
+
+/**
+ * For a multi-statement JS block used as an expression: if its last top-level statement is a plain
+ * expression, return the code with `return ` inserted before it (otherwise the code unchanged).
+ */
+export function returnLastJsExpression(code) {
+  const { tokens } = scanForeign('js', code, 0);
+  let cut = -1;
+  for (const t of tokens) {
+    if (t.depth !== 0) continue;
+    if ((t.t === 'op' && (t.v === ';' || t.v === '}')) || t.t === 'nl') {
+      const rest = code.slice(t.s + 1).trim();
+      if (rest) cut = t.s + 1;
+    }
+  }
+  if (cut < 0) return code;
+  const before = code.slice(0, cut).replace(/\s+$/, '');
+  const rest = code.slice(cut);
+  if (!/[;})\]\w"'`]$/.test(before)) return code; // previous line continues into this one
+  if (/^\s*[.?([`+\-*/%=<>&|,]/.test(rest)) return code;
+  if (!isSingleJsExpression(rest)) return code;
+  return before + '\n' + rest.replace(/^(\s*)/, '$1return ');
 }

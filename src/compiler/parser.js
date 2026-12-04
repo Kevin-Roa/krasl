@@ -162,7 +162,7 @@ export class Parser {
       if (t.v.mode === 'line' || !this.foreignContinuesAsExpr()) {
         this.advance();
         this.endStmtOpt();
-        return this.node('ForeignStmt', t, { lang: t.v.lang, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
+        return this.node('ForeignStmt', t, { lang: t.v.lang, jsx: t.v.jsx, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
       }
     }
     // expression or assignment
@@ -326,7 +326,7 @@ export class Parser {
     if (this.eatOp('=>')) return { expr: this.parseExpr() };
     if (this.tok.t === 'foreign' && this.tok.v.mode === 'block') {
       const t = this.advance();
-      return { foreign: { lang: t.v.lang, code: t.v.code, line: t.line, line0: t.v.line0 } };
+      return { foreign: { lang: t.v.lang, jsx: t.v.jsx, code: t.v.code, line: t.line, line0: t.v.line0 } };
     }
     if (this.tok.t === 'id' && LANG_ALIASES[this.tok.v]) {
       throw this.error(`expected '{' after language tag '${this.tok.v}'`);
@@ -817,7 +817,7 @@ export class Parser {
       case 'bigint': this.advance(); return this.node('BigInt', t, { value: t.v });
       case 'str': this.advance(); return this.node('Str', t, { value: t.v });
       case 'tmpl': this.advance(); return this.parseTemplate(t);
-      case 'foreign': this.advance(); return this.node('ForeignExpr', t, { lang: t.v.lang, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
+      case 'foreign': this.advance(); return this.node('ForeignExpr', t, { lang: t.v.lang, jsx: t.v.jsx, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
       case 'id': {
         // arrow lambda: x => ...
         const s = this.save();
@@ -874,8 +874,13 @@ export class Parser {
       let src = p.expr;
       let fmt = null;
       // format spec: "{value:.2f}" / "{n:>8}"
-      const m = /^(.*?[^:=!<>]):([<>^]?\d*(?:\.\d+)?[a-z%]?)$/.exec(src.trim());
-      if (m && !/[?]/.test(m[1]) && /^[<>^]?\d*(\.\d+)?[a-z%]?$/.test(m[2]) && m[2] !== '') { src = m[1]; fmt = m[2]; }
+      // Python format-spec mini-language: [[fill]align][sign][#][0][width][,|_][.precision][type]
+      const SPEC = /^(?:.?[<>=^])?[+\- ]?#?0?\d*[,_]?(?:\.\d+)?[bcdeEfFgGnosxX%]?$/;
+      const ci = src.trim().lastIndexOf(':');
+      if (ci > 0) {
+        const head = src.trim().slice(0, ci), spec = src.trim().slice(ci + 1);
+        if (spec !== '' && SPEC.test(spec) && !/[:=!<>]$/.test(head) && !/[?]/.test(head) && !/^\s/.test(spec)) { src = head; fmt = spec; }
+      }
       let expr;
       try {
         const sub = new Parser(src, this.file);

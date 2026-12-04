@@ -58,6 +58,7 @@ core.setHost({
   cwdUrl: baseUrl,
   readFile: (p) => syncFetchText(new URL(p, baseUrl).href),
   fileOf: (url) => url,
+  inlineFiles: true,
   atExit: (fn) => { if (typeof addEventListener === 'function') addEventListener('pagehide', fn); },
 });
 
@@ -167,7 +168,7 @@ class WebRBackend {
   async use(mod, spec, alias, names) {
     const env = await this.env(mod);
     if (/[\\/]|\.[Rr]$/.test(spec)) {
-      const src = await (await fetch(new URL(spec, mod.file).href)).text();
+      const src = (mod.files && mod.files[spec]) ?? await (await fetch(new URL(spec, mod.file).href)).text();
       await this.webR.evalR(src, { env });
       return names ? Object.fromEntries(await Promise.all(names.map(async ([n, as]) => [as, await this.toKrasl(await env.get(n))]))) : env;
     }

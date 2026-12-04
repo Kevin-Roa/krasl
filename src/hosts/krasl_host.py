@@ -432,7 +432,15 @@ class Host:
         spec = m["spec"]
         alias = m.get("alias")
         names = m.get("names")
-        if spec.endswith(".py") or "/" in spec or "\\" in spec:
+        if m.get("src") is not None:
+            modname = os.path.splitext(os.path.basename(spec))[0].replace("-", "_")
+            mod = types.ModuleType(modname)
+            mod.__file__ = spec
+            sys.modules[modname] = mod
+            exec(compile(m["src"], spec, "exec"), mod.__dict__)
+            top = mod
+            bind = alias or modname
+        elif spec.endswith(".py") or "/" in spec or "\\" in spec:
             base = os.path.dirname(os.path.abspath(m.get("file") or "."))
             path = spec if os.path.isabs(spec) else os.path.normpath(os.path.join(base, spec))
             modname = os.path.splitext(os.path.basename(path))[0]

@@ -341,6 +341,8 @@ export class RemoteBackend {
     const msg = { op: 'import', spec, alias, names };
     this.modInfo(mod, msg);
     msg.file = mod.file;
+    const src = mod.source ? mod.source(/\.\w+$/.test(spec) ? spec : spec + '.py') : null;
+    if (src != null) msg.src = src;
     return this.request(msg);
   }
 

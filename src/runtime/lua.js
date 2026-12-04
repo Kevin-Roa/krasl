@@ -496,7 +496,8 @@ export class LuaBackend {
       let path = /^([a-zA-Z]:)?[\\/]/.test(spec) ? spec : `${base}/${spec}`;
       path = path.replace(/\\/g, '/');
       if (!path.endsWith('.lua')) path += '.lua';
-      const src = this.rt.host.readFile ? this.rt.host.readFile(path) : null;
+      const embedded = mod.source ? mod.source(/\.lua$/.test(spec) ? spec : spec + '.lua') : null;
+      const src = embedded != null ? embedded : (this.rt.host.readFile ? this.rt.host.readFile(path) : null);
       if (src == null) throw new Error(`krasl: cannot read Lua file ${path}`);
       res = this.K.use(mod.id, spec, path, src, bindName);
     } else {

@@ -1,6 +1,6 @@
 // Krasl code generator: AST -> JavaScript (ES module).
 import { KraslSyntaxError } from './lexer.js';
-import { freeIdentifiers, definedNames, isSingleJsExpression, LANG_ALIASES } from './foreign.js';
+import { freeIdentifiers, definedNames, isSingleJsExpression, returnLastJsExpression, LANG_ALIASES } from './foreign.js';
 import { BUILTIN_NAMES } from './builtins-list.js';
 
 const JS_RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined NaN Infinity').split(' '));
@@ -48,6 +48,7 @@ export class CodeGen {
     this.asyncLangs = new Set(opts.asyncLangs || []);
     this.usedLangs = new Set();
     this.useSpecs = [];
+    this.embedded = new Map();
     this.blockBase = opts.blockBase || 0;
     this.blocks = new Array(this.blockBase).fill(null);
     this.rootScope = this.scope;
@@ -96,6 +97,12 @@ export class CodeGen {
 
   // ---------- pre-pass: identifier usage across the module ----------
   analyze(ast) {
+    // module-level let/var names: a builtin with the same name used before the binding (e.g.
+    // `let values = values(d)`) is then read from __k.builtins instead of being destructured
+    this.rootLets = new Set();
+    for (const st of ast.body) {
+      if (st.type === 'Let' && st.target) for (const n of patternNames(st.target)) this.rootLets.add(n);
+    }
     const kraslIds = new Set();
     const assigned = new Set();
     const foreignIds = {}; // lang -> Set
@@ -138,6 +145,7 @@ export class CodeGen {
   // ---------- program ----------
   generate(ast) {
     this.analyze(ast);
+    this.findImplicitAsync(ast);
     const stmts = ast.body;
     if (this.repl && stmts.length && stmts[stmts.length - 1].type === 'ExprStmt') {
       const last = stmts[stmts.length - 1];
@@ -163,13 +171,22 @@ export class CodeGen {
       if (this.useSpecs.length) header.push(`__m.uses.push(...${JSON.stringify(this.useSpecs)});`);
       if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])}, __m);`);
       if (builtinDecl) header.push(builtinDecl);
+      if (this.usesJsx) header.unshift(`const __jsx = await __k.replImport(${JSON.stringify(this.opts.jsxImportSource || 'react')});`);
       return { header, body, blocks: blockData };
     }
     if (this.opts.runtimeGlobal) header.push(`const __k = globalThis.${this.opts.runtimeGlobal === true ? '__krasl_runtime' : this.opts.runtimeGlobal};`);
     else header.push(`import * as __k from ${JSON.stringify(this.opts.runtimeUrl || 'krasl/runtime')};`);
     for (const imp of this.imports) header.push(imp);
+    if (this.usesJsx) {
+      const src = this.opts.jsxImportSource || 'react';
+      header.push(`import * as __jsx from ${JSON.stringify(this.opts.resolveImport ? this.opts.resolveImport(src, 'js') : src)};`);
+    }
     const modUrl = this.opts.moduleUrl ? JSON.stringify(this.opts.moduleUrl) : 'import.meta.url';
-    header.push(`const __m = __k.module(${modUrl}, ${JSON.stringify(blockData)}${this.useSpecs.length ? `, ${JSON.stringify(this.useSpecs)}` : ''});`);
+    const files = this.embedded.size ? `{ ${[...this.embedded].map(([f, v]) => `${JSON.stringify(f)}: ${v}`).join(', ')} }` : null;
+    const modArgs = [modUrl, JSON.stringify(blockData)];
+    if (this.useSpecs.length || files) modArgs.push(JSON.stringify(this.useSpecs));
+    if (files) modArgs.push(files);
+    header.push(`const __m = __k.module(${modArgs.join(', ')});`);
     if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])}, __m);`);
     if (builtinDecl) header.push(builtinDecl);
     return { header, body };
@@ -231,7 +248,14 @@ export class CodeGen {
         fn.defers = true;
         return this.emit(`__defers.push(() => {\n${indentStr(body)}\n});`, line);
       }
-      case 'ForeignStmt': return this.genForeignStmt(s, ctx);
+      case 'ForeignStmt': {
+        // a trailing single-expression js/ts/jsx block is the function's implicit return value
+        if ((s.lang === 'js' || s.lang === 'ts') && ctx.implicitReturn && this.fnStack.length &&
+            !this.fnStack[this.fnStack.length - 1].noImplicit && isSingleJsExpression(s.code, s.jsx)) {
+          return this.emit(`return ${this.genForeignExpr({ ...s, mode: 'inline' })};`, line);
+        }
+        return this.genForeignStmt(s, ctx);
+      }
       case 'Assign': return this.genAssign(s);
       case 'ExprStmt': {
         if (ctx.implicitReturn && this.fnStack.length) {
@@ -340,6 +364,10 @@ export class CodeGen {
         if (s.type === 'ForeignStmt' && s.lang !== 'js' && s.lang !== 'ts') {
           return this.genForeignStmt(s, {}, sink);
         }
+        if (s.type === 'ForeignStmt' && isSingleJsExpression(s.code, s.jsx)) {
+          this.curLine = s.line;
+          return this.emit(sink(this.genForeignExpr({ ...s, mode: 'inline' })), s.line);
+        }
         this.genStatement(s, {});
         if (!['Return', 'Throw', 'Break', 'Continue'].includes(s.type) && !sink('X').startsWith('return')) this.emit(sink('null'));
         return;
@@ -406,12 +434,43 @@ export class CodeGen {
     return found;
   }
 
+  // Functions that only become async because they run asynchronous foreign code (R in browsers).
+  // Calls to them are awaited automatically, which in turn makes their callers async.
+  findImplicitAsync(ast) {
+    this.implicitAsync = new Set();
+    if (!this.asyncLangs.size) return;
+    const fns = [];
+    const collect = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) { n.forEach(collect); return; }
+      if (n.type === 'FnDecl' && !n.async && n.name) fns.push(n);
+      for (const k in n) if (n[k] && typeof n[k] === 'object') collect(n[k]);
+    };
+    collect(ast.body);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of fns) {
+        if (this.implicitAsync.has(f.name)) continue;
+        const isGen = f.body.block ? this.containsYield(f.body.block) : false;
+        if (isGen) continue;
+        const a = f.body.foreign ? this.asyncLangs.has(f.body.foreign.lang) : this.containsAwait(f.body.block || f.body.expr);
+        if (a) { this.implicitAsync.add(f.name); changed = true; }
+      }
+    }
+  }
+
+  isImplicitAsyncCall(n) {
+    return n && n.type === 'Call' && this.implicitAsync && this.implicitAsync.size > 0 &&
+      n.callee && n.callee.type === 'Ident' && this.implicitAsync.has(n.callee.name);
+  }
+
   containsAwait(body) {
     let found = false;
     const visit = (n) => {
       if (!n || typeof n !== 'object' || found) return;
       if (Array.isArray(n)) { n.forEach(visit); return; }
-      if (n.type === 'Await') { found = true; return; }
+      if (n.type === 'Await' || this.isImplicitAsyncCall(n)) { found = true; return; }
       if ((n.type === 'ForeignStmt' || n.type === 'ForeignExpr') && this.asyncLangs.has(n.lang)) { found = true; return; }
       if (n.type === 'FnDecl' || n.type === 'Lambda' || n.type === 'Class') return;
       for (const k in n) if (n[k] && typeof n[k] === 'object') visit(n[k]);
@@ -463,14 +522,14 @@ export class CodeGen {
         this.ind = 1;
         const names = params.map((p) => p.name);
         if (body.foreign.lang === 'js' || body.foreign.lang === 'ts') {
-          this.emit(this.jsCode(body.foreign.lang, body.foreign.code), body.foreign.line);
+          this.emit(this.jsCode(body.foreign.lang, body.foreign.code, body.foreign.jsx), body.foreign.line);
         } else {
           const blk = this.addBlock({
             lang: body.foreign.lang, code: body.foreign.code, mode: 'fn', expr: true,
             ins: names, outs: [], line: body.foreign.line0 || body.foreign.line, params: true,
           });
-          const call = `__m.x(${blk}, [${names.map(mangle).join(', ')}]).r`;
-          this.emit(`return ${this.maybeAwait(body.foreign.lang)}${call};`, body.foreign.line);
+          const call = `__m.x(${blk}, [${names.map(mangle).join(', ')}])`;
+          this.emit(this.asyncLangs.has(body.foreign.lang) ? `return (await ${call}).r;` : `return ${call}.r;`, body.foreign.line);
         }
       });
     } else {
@@ -710,7 +769,7 @@ export class CodeGen {
   }
 
   markIdent(name) {
-    if (!this.scope.lookup(name) && BUILTIN_NAMES.has(name)) this.usedBuiltins.add(name);
+    if (!this.scope.lookup(name) && BUILTIN_NAMES.has(name) && !(this.rootLets && this.rootLets.has(name))) this.usedBuiltins.add(name);
   }
 
   // ---------- assignment ----------
@@ -800,7 +859,17 @@ export class CodeGen {
   genUse(s, ctx) {
     const top = this.fnDepth === 0 && this.scope.kind === 'module';
     const lang = s.lang;
-    if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') { this.usedLangs.add(lang); this.useSpecs.push([lang, s.spec]); }
+    if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') {
+      this.usedLangs.add(lang); this.useSpecs.push([lang, s.spec]);
+      // bundlers: embed relative foreign source files so they travel with the bundle
+      if (this.opts.embedFiles && /^\.{1,2}\//.test(s.spec) && !this.embedded.has(/\.\w+$/.test(s.spec) ? s.spec : s.spec + { py: ".py", lua: ".lua", r: ".R" }[lang])) {
+        const ext = { py: '.py', lua: '.lua', r: '.R' }[lang];
+        const file = /\.\w+$/.test(s.spec) ? s.spec : s.spec + ext;
+        const v = `__src${this.embedded.size}`;
+        this.embedded.set(file, v);
+        this.imports.push(`import ${v} from ${JSON.stringify(this.opts.embedFiles(file, lang))};`);
+      }
+    }
     if (this.isReplRoot() && (lang === 'krasl' || lang === 'js' || lang === 'ts')) {
       let spec = s.spec;
       if (lang === 'krasl' && !/\.[a-z]+$/i.test(spec)) spec += '.krasl';
@@ -866,10 +935,11 @@ export class CodeGen {
     return this.blocks.length - 1;
   }
 
-  jsCode(lang, code) {
-    if (lang === 'ts') {
-      if (!this.tsTransform) throw this.error('TypeScript support is not available (sucrase missing)');
-      return this.tsTransform(code).replace(/\n+$/, '');
+  jsCode(lang, code, jsx = false) {
+    if (lang === 'ts' || jsx) {
+      if (!this.tsTransform) throw this.error('TypeScript/JSX support is not available (sucrase missing)');
+      if (jsx) this.usesJsx = true;
+      return this.tsTransform(code, { ts: lang === 'ts', jsx }).replace(/\n+$/, '');
     }
     return code;
   }
@@ -892,7 +962,7 @@ export class CodeGen {
   genForeignStmt(s, ctx, sink = null) {
     const lang = s.lang;
     if (lang === 'js' || lang === 'ts') {
-      const code = this.jsCode(lang, s.code);
+      const code = this.jsCode(lang, s.code, s.jsx);
       for (const n of definedNames(lang, s.code)) {
         if (!this.scope.vars.has(n)) this.scope.vars.set(n, { kind: 'js', mutable: true, redeclarable: true });
       }
@@ -908,7 +978,7 @@ export class CodeGen {
     const blk = this.addBlock({ lang, code: s.code, mode, expr: !!sink, ins, outs, line: s.line0 || s.line });
     const call = `${this.maybeAwait(lang)}__m.x(${blk}, [${ins.map((n) => this.ref(n)).join(', ')}])`;
     if (!outs.length) {
-      if (sink) this.emit(sink(`${call}.r`), s.line);
+      if (sink) this.emit(sink(`(${call}).r`), s.line);
       else this.emit(`${call};`, s.line);
       return;
     }
@@ -933,8 +1003,9 @@ export class CodeGen {
   genForeignExpr(e) {
     const lang = e.lang;
     if (lang === 'js' || lang === 'ts') {
-      let code = this.jsCode(lang, e.code).replace(/;\s*$/, '');
-      if (e.mode !== 'block' || isSingleJsExpression(e.code)) return `(${code.trim()})`;
+      let code = this.jsCode(lang, e.code, e.jsx).replace(/;\s*$/, '');
+      if (e.mode !== 'block' || isSingleJsExpression(e.code, e.jsx)) return `(${code.trim()})`;
+      code = returnLastJsExpression(code);
       const isAsync = /\bawait\b/.test(code);
       return isAsync ? `(await (async () => {\n${indentStr(code)}\n})())` : `(() => {\n${indentStr(code)}\n})()`;
     }
@@ -1000,8 +1071,10 @@ export class CodeGen {
     const name = e.name;
     const found = this.scope.lookup(name);
     if (!found) {
-      if (BUILTIN_NAMES.has(name)) this.usedBuiltins.add(name);
-      else if (name === '_' && this._pipeHole) return this._pipeHole;
+      if (BUILTIN_NAMES.has(name)) {
+        if (this.rootLets && this.rootLets.has(name)) return `__k.builtins.${name}`;
+        this.usedBuiltins.add(name);
+      } else if (name === '_' && this._pipeHole) return this._pipeHole;
     }
     return found ? this.ref(name) : mangle(name);
   }
@@ -1145,7 +1218,8 @@ export class CodeGen {
       return `__k.call(${this.expr(c)}, [${positional}], ${kw})`;
     }
     const callee = this.expr(c);
-    return `${wrapCallee(callee)}${e.optional ? '?.' : ''}(${positional})`;
+    const code = `${wrapCallee(callee)}${e.optional ? '?.' : ''}(${positional})`;
+    return this.isImplicitAsyncCall(e) ? `(await ${code})` : code;
   }
 
   lambda(e) {
