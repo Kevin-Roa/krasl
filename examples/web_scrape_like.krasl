@@ -1,0 +1,25 @@
+# JavaScript + TypeScript + Python text analysis on the same data
+ts {
+  interface Doc { title: string; body: string }
+  const docs: Doc[] = [
+    { title: "Krasl", body: "Krasl mixes Python, R, Lua and JavaScript in one language" },
+    { title: "Polyglot", body: "Polyglot programs use the best library from each language" },
+    { title: "Speed", body: "Calls between languages are fast and values move freely" },
+  ]
+}
+
+py {
+  from collections import Counter
+  import re
+  def top_words(texts, k=3):
+      words = re.findall(r"[a-z]+", " ".join(texts).lower())
+      stop = {"and", "in", "one", "the", "from", "each", "are", "use", "between"}
+      return Counter(w for w in words if w not in stop).most_common(k)
+}
+
+let bodies = docs |> map(d => d.body)
+for [word, n] in top_words(bodies, k=4) {
+  print("{word:<12} {"*" * n}")
+}
+let titles = js { docs.map(d => d.title.toUpperCase()).join(" | ") }
+print(titles)

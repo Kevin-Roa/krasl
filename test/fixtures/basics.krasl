@@ -1,0 +1,32 @@
+# basics
+let name = "world"
+var count = 0
+fn add(a, b) => a + b
+fn greet(who = "you") {
+  count += 1
+  "hello {who}!"
+}
+print(greet(name), add(2, 3))
+let xs = [1, 2, 3, 4]
+let doubled = xs |> map(x => x * 2)
+let evens = [x for x in xs if x % 2 == 0]
+for i, x in xs { print(i, x) }
+for i in 0..3 { print(i) }
+let kind = match count {
+  0 => "none"
+  1 | 2 => "few"
+  n: num if n > 2 => "many {n}"
+  _ => "?"
+}
+class Point {
+  init(self.x, self.y) {}
+  fn len() => sqrt(self.x ** 2 + self.y ** 2)
+}
+let p = Point(3, 4)
+print(p.len(), kind, doubled, evens)
+py> import math
+let m = py> math.sqrt(16)
+py {
+  total = sum(xs) * 10
+}
+print(total)

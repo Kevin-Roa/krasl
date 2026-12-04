@@ -1,0 +1,31 @@
+# python interop
+use py math
+use py numpy as np
+print(math.sqrt(2), math.pi)
+let arr = np.array([1, 2, 3, 4])
+print(arr, arr.sum(), arr.mean())
+print(np.linspace(0, 1, num=5))
+py {
+  def fib(n):
+      return n if n < 2 else fib(n - 1) + fib(n - 2)
+  squares = [i * i for i in range(6)]
+}
+print(fib(20), squares)
+fn double(x) => x * 2
+let mapped = py> list(map(double, [1, 2, 3]))
+print(mapped)
+fn mean(xs) py {
+  return sum(xs) / len(xs)
+}
+print(mean([1, 2, 3, 4]))
+try {
+  py> 1 / 0
+} catch e {
+  print("caught:", e.type, e.message)
+}
+let d = py`{"a": 1, "b": [1, 2]}`
+print(d, d.b[1])
+print(arr * 10)
+print(len(arr), arr[2], arr[-1])
+let total = py { sum(squares) + len(mapped) }
+print(total)

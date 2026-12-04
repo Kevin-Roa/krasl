@@ -1,0 +1,27 @@
+let n = 10
+lua> print("hello from lua", n)
+let sq = lua> n * n
+print(sq)
+lua {
+  local function fact(k) if k <= 1 then return 1 end return k * fact(k - 1) end
+  result = fact(n)
+  words = {"a", "b", "c"}
+  config = {name = "krasl", ver = 1}
+}
+print(result, words, config.name, config.ver)
+fn shout(s) => s.upper() + "!"
+let r = lua> shout("hey")
+print(r)
+use lua "./lib/vec.lua" as vec
+let v = vec.Vec.new(3, 4)
+print(v.len(), v, v.x)
+let w = v + vec.Vec.new(1, 1)
+print(w)
+print(vec.bump(), vec.bump(), vec.count)
+fn lsum(t) lua {
+  local s = 0
+  for _, x in ipairs(t) do s = s + x end
+  return s
+}
+print(lsum([1, 2, 3, 4.5]))
+try { lua> error("oops") } catch e { print("caught:", e.type) }

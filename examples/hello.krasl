@@ -1,0 +1,9 @@
+# Hello, Krasl! Run with:  krasl examples/hello.krasl
+let name = "world"
+print("Hello, {name}!")
+
+# Each language can contribute a line...
+py>  print(f"Python says hi to {name}")
+lua> print("Lua says hi to " .. name)
+r>   cat("R says hi to", name, "\n")
+js>  console.log(`JavaScript says hi to ${name}`)

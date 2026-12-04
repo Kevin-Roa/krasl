@@ -128,6 +128,7 @@ export class CodeGen {
   }
 
   isNeededOutput(lang, name) {
+    if (this.repl) return true; // later REPL inputs may use anything
     if (this.kraslIds.has(name)) return true;
     for (const l in this.foreignIds) if (l !== lang && this.foreignIds[l].has(name)) return true;
     // JS/TS blocks are inlined: anything they reference must exist as a JS binding
@@ -905,7 +906,7 @@ export class CodeGen {
     const defined = definedNames(lang, s.code);
     const outs = defined.filter((n) => this.isNeededOutput(lang, kname(n)));
     const blk = this.addBlock({ lang, code: s.code, mode, expr: !!sink, ins, outs, line: s.line0 || s.line });
-    const call = `${this.maybeAwait(lang)}__m.x(${blk}, [${ins.map(mangle).join(', ')}])`;
+    const call = `${this.maybeAwait(lang)}__m.x(${blk}, [${ins.map((n) => this.ref(n)).join(', ')}])`;
     if (!outs.length) {
       if (sink) this.emit(sink(`${call}.r`), s.line);
       else this.emit(`${call};`, s.line);
@@ -941,7 +942,7 @@ export class CodeGen {
     const ins = this.foreignInputs(lang, e.code);
     const mode = e.mode === 'block' ? (top ? 'mod' : 'fn') : 'eval';
     const blk = this.addBlock({ lang, code: e.code, mode, expr: true, ins, outs: [], line: e.line0 || e.line, top });
-    const call = `__m.x(${blk}, [${ins.map(mangle).join(', ')}]).r`;
+    const call = `__m.x(${blk}, [${ins.map((n) => this.ref(n)).join(', ')}]).r`;
     return this.asyncLangs.has(lang) ? `(await ${call.slice(0, -2)}).r` : call;
   }
 
@@ -1008,7 +1009,7 @@ export class CodeGen {
   template(e) {
     let out = '`';
     for (const p of e.parts) {
-      if (typeof p === 'string') out += p.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+      if (typeof p === 'string') out += p.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
       else {
         const v = this.expr(p.expr);
         out += p.fmt ? `\${__k.fmtSpec(${v}, ${JSON.stringify(p.fmt)})}` : (p.expr.type === 'Str' || p.expr.type === 'Template' ? `\${${v}}` : `\${__k.fmt(${v})}`);

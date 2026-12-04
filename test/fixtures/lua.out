@@ -1,0 +1,9 @@
+hello from lua	10
+100
+3628800 ["a", "b", "c"] krasl 1
+HEY!
+5 Vec(3, 4) 3
+Vec(4, 5)
+1 2 2
+10.5
+caught: LuaError

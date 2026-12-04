@@ -36,7 +36,7 @@ function reportError(e) {
   } else if (e && e.lang) {
     process.stderr.write(`\x1b[31m${e.name}\x1b[0m: ${e.message}\n`);
     if (e.traceback) process.stderr.write(e.traceback.trimEnd().split('\n').map((l) => '  │ ' + l).join('\n') + '\n');
-    const krasl = (e.stack || '').split('\n').filter((l) => /\.krasl|\.kr:/.test(l));
+    const krasl = (e.stack || '').split('\n').filter((l) => /^\s+at .*\.(krasl|kr):/.test(l)).filter((l, i, a) => a.indexOf(l) === i);
     if (krasl.length) process.stderr.write(krasl.join('\n') + '\n');
   } else if (e instanceof Error) {
     const stack = (e.stack || String(e)).split('\n').filter((l) => !/node:internal|src[\\/]runtime[\\/]|src[\\/]loader|bin[\\/]krasl/.test(l));
@@ -119,10 +119,13 @@ async function repl() {
   console.log(`krasl ${pkg.version} — polyglot REPL. Mix Krasl with py> r> lua> js> lines or py { ... } blocks. Ctrl+D to exit.`);
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: 'krasl> ', terminal: process.stdin.isTTY });
   let buf = '';
-  rl.prompt();
+  let closed = false;
+  rl.on('close', () => { closed = true; });
+  const prompt = () => { if (!closed) rl.prompt(); };
+  prompt();
   for await (const line of rl) {
     buf += (buf ? '\n' : '') + line;
-    if (needsMore(buf) && line.trim() !== '') { rl.setPrompt('  ...> '); rl.prompt(); continue; }
+    if (needsMore(buf) && line.trim() !== '') { rl.setPrompt('  ...> '); prompt(); continue; }
     const src = buf; buf = '';
     rl.setPrompt('krasl> ');
     if (src.trim()) {
@@ -131,7 +134,7 @@ async function repl() {
         if (v !== undefined && v !== null) console.log(rt.repr(v));
       } catch (e) { reportError(e); }
     }
-    rl.prompt();
+    prompt();
   }
 }
 

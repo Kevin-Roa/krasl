@@ -239,7 +239,11 @@ class Host:
         return r
 
     def enc_err(self, e):
-        tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        # hide the bridge's own frames: users only care about their code and libraries
+        t = e.__traceback__
+        while t is not None and t.tb_frame.f_code.co_filename == __file__:
+            t = t.tb_next
+        tb = "".join(traceback.format_exception(type(e), e, t))
         out = {"type": type(e).__name__, "msg": str(e), "tb": tb, "ref": self.make_ref(e)}
         if isinstance(e, JsError):
             out["js"] = 1

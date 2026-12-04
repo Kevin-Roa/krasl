@@ -10,12 +10,16 @@
   "exports": {
     ".": "./src/index.js",
     "./compiler": "./src/compiler/index.js",
-    "./runtime": "./src/runtime/index.js",
+    "./runtime": "./src/runtime/node.js",
+    "./runtime/browser": "./src/runtime/browser.js",
+    "./dist/*": "./dist/*",
     "./register": "./src/register.js",
     "./browser": "./src/browser.js"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.js\"",
+    "build": "node scripts/build.js",
+    "serve": "node scripts/serve.js"
   },
   "engines": {
     "node": ">=20"

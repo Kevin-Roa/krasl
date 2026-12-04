@@ -1,0 +1,44 @@
+# A polyglot data pipeline:
+#   Python generates & cleans data, R fits a model, Lua scores it, Krasl orchestrates.
+use py random
+
+fn make_data(n) py {
+  random.seed(7)
+  xs = [i / 10 for i in range(n)]
+  ys = [3.0 * x + 2.0 + random.gauss(0, 0.5) for x in xs]
+  return {"x": xs, "y": ys}
+}
+
+let data = make_data(50)
+print("generated {len(data.x)} points")
+
+let xs = data.x
+let ys = data.y
+r {
+  fit <- lm(ys ~ xs)
+  intercept <- unname(coef(fit)[1])
+  slope <- unname(coef(fit)[2])
+  r2 <- summary(fit)$r.squared
+}
+print("R fit: y = {slope:.3f}x + {intercept:.3f}  (R² = {r2:.4f})")
+
+# Lua turns the model into a fast scoring function; Krasl calls it like any other
+lua {
+  function make_scorer(a, b)
+    return function(x) return a * x + b end
+  end
+}
+let score = make_scorer(slope, intercept)
+let residuals = [ys[i] - score(x) for i, x in xs]
+let rmse = sqrt(sum([e ** 2 for e in residuals]) / len(residuals))
+print("RMSE via Lua scorer: {rmse:.4f}")
+
+class Report {
+  init(self.title, self.rows) {}
+  fn render() {
+    var out = "== {self.title} ==\n"
+    for [k, v] in self.rows { out += "{k:<10}{v:>10.4f}\n" }
+    out
+  }
+}
+print(Report("model", [["slope", slope], ["intercept", intercept], ["r2", r2], ["rmse", rmse]]).render())

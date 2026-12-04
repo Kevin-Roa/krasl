@@ -1,0 +1,19 @@
+let xs = [2, 4, 4, 4, 5, 5, 7, 9]
+r> print(summary(xs))
+let sd = r> sd(xs)
+print("sd:", sd)
+r {
+  df <- data.frame(x = 1:5, y = c(2.1, 3.9, 6.2, 8.1, 9.8))
+  model <- lm(y ~ x, data = df)
+  slope <- unname(coef(model)[2])
+}
+print("slope:", slope)
+print(tojs(df))
+use r stats
+print(stats.median(xs))
+fn sq(v) => v * v
+let res = r> sapply(1:4, sq)
+print(res)
+fn rmean(v) r { mean(v) }
+print(rmean([1, 2, 3]))
+try { r> stop("bad thing") } catch e { print("caught:", e.message) }
