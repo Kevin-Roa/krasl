@@ -24,5 +24,9 @@
   "dependencies": {
     "sucrase": "^3.35.1",
     "wasmoon": "^1.16.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "pyodide": "^314.0.8"
   }
 }

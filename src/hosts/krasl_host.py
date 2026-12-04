@@ -251,8 +251,45 @@ class Host:
         rid = self.next_req
         self.next_req += 1
         msg["id"] = rid
+        if self.inproc:
+            # in-process (Pyodide): JS answers synchronously, serving nested calls itself
+            self.flush_out()
+            if self.pending_release:
+                msg["rel"] = self.pending_release
+                self.pending_release = []
+            return self.on_response(self.t.roundtrip(msg))
         self.send(msg)
         return self.wait(rid)
+
+    inproc = False
+
+    def on_response(self, m):
+        if "rel" in m:
+            self.release(m.pop("rel"))
+        if "err" in m:
+            err = m["err"]
+            if err.get("pyref") is not None:
+                h = self.handles.get(err["pyref"])
+                if h is not None and isinstance(h[0], BaseException):
+                    raise h[0]
+            raise JsError(err.get("type", "Error"), err.get("msg", ""), err.get("stack"))
+        return self.dec(m.get("ok"))
+
+    def dispatch(self, m):
+        """Handle one request and return the response (in-process mode)."""
+        if "rel" in m:
+            self.release(m.pop("rel"))
+        rid = m.get("id")
+        try:
+            result = getattr(self, "op_" + m["op"])(m)
+            resp = {"re": rid, "ok": self.enc(result)}
+        except BaseException as e:  # noqa
+            resp = {"re": rid, "err": self.enc_err(e)}
+        self.flush_out()
+        if self.pending_release:
+            resp["rel"] = self.pending_release
+            self.pending_release = []
+        return resp
 
     def wait(self, rid):
         while True:
@@ -788,6 +825,34 @@ class _Writer(io.TextIOBase):
 def install_io(host):
     sys.stdout = _Writer(host, 1)
     sys.stderr = _Writer(host, 2)
+
+
+class InProcTransport:
+    """Used inside Pyodide: `roundtrip` and `notify` are synchronous JS functions."""
+
+    def __init__(self, roundtrip, notify):
+        self._rt = roundtrip
+        self._notify = notify
+        self.dumps = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
+
+    def roundtrip(self, msg):
+        return json.loads(self._rt(self.dumps(msg)))
+
+    def send(self, msg):
+        self._notify(self.dumps(msg))
+
+
+def start_inproc(roundtrip, notify):
+    """Entry point for the browser runtime. Returns a JSON-in/JSON-out dispatcher."""
+    host = Host(InProcTransport(roundtrip, notify))
+    host.inproc = True
+    install_io(host)
+    builtins.__krasl_host__ = host
+    dumps = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
+
+    def handle(text):
+        return dumps(host.dispatch(json.loads(text)))
+    return handle
 
 
 def main():

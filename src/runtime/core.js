@@ -34,8 +34,8 @@ export function backend(lang) {
   return b;
 }
 export function hasBackend(lang) { return !!backends[lang]; }
-export async function ready(langs) {
-  for (const l of langs) if (readyHooks[l]) await readyHooks[l](runtimeApi);
+export async function ready(langs, mod) {
+  for (const l of langs) if (readyHooks[l]) await readyHooks[l](runtimeApi, mod);
 }
 export function langName(l) { return { py: 'Python', r: 'R', lua: 'Lua', js: 'JavaScript', ts: 'TypeScript' }[l] || l; }
 
@@ -44,11 +44,12 @@ export function writeOut(s, fd = 1) { (fd === 2 ? host.writeErr : host.writeOut)
 // ------------------------------------------------------------------ modules
 let nextModId = 1;
 class ModuleCtx {
-  constructor(url, blocks) {
+  constructor(url, blocks, uses) {
     this.id = nextModId++;
     this.url = url;
     this.file = host.fileOf(url);
     this.blocks = blocks;
+    this.uses = uses || [];
   }
   // execute foreign block i with input values
   x(i, vals) {
@@ -62,7 +63,7 @@ class ModuleCtx {
     return r;
   }
 }
-export function module(url, blocks) { return new ModuleCtx(url, blocks); }
+export function module(url, blocks, uses) { return new ModuleCtx(url, blocks, uses); }
 let anonMod = null;
 function anon() { return anonMod || (anonMod = new ModuleCtx(host.cwdUrl || 'krasl:repl', [])); }
 export { ModuleCtx };

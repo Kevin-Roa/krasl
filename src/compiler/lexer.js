@@ -249,7 +249,7 @@ export class Lexer {
       let end = s.indexOf('\n', k); if (end < 0) end = s.length;
       let code = s.slice(k, end);
       // `{ r> x }` on one line: the foreign line ends at an unmatched closing brace
-      const probe = scanForeign(lang, code, 0, { stopAtClose: true });
+      const probe = scanForeign(lang, code, 0, { stopAtClose: true, stopAtAnyClose: true });
       if (!probe.unterminated) { end = k + probe.end; code = code.slice(0, probe.end); }
       const lineAt = (from) => { let e = s.indexOf('\n', from); if (e < 0) e = s.length; return [s.slice(from, e), e]; };
       // continuation: unbalanced brackets, trailing backslash, or the indented suite of a python compound statement

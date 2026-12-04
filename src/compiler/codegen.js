@@ -47,6 +47,7 @@ export class CodeGen {
     this.tsTransform = opts.tsTransform || null;
     this.asyncLangs = new Set(opts.asyncLangs || []);
     this.usedLangs = new Set();
+    this.useSpecs = [];
     this.blockBase = opts.blockBase || 0;
     this.blocks = new Array(this.blockBase).fill(null);
     this.rootScope = this.scope;
@@ -158,15 +159,17 @@ export class CodeGen {
     if (this.opts.repl) {
       // REPL chunks run inside an async function with __k, __m and __s (persistent scope) in scope
       if (blockData.length) header.push(`__m.blocks.push(...${JSON.stringify(blockData)});`);
-      if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])});`);
+      if (this.useSpecs.length) header.push(`__m.uses.push(...${JSON.stringify(this.useSpecs)});`);
+      if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])}, __m);`);
       if (builtinDecl) header.push(builtinDecl);
       return { header, body, blocks: blockData };
     }
-    const rt = JSON.stringify(this.opts.runtimeUrl || 'krasl/runtime');
-    header.push(`import * as __k from ${rt};`);
+    if (this.opts.runtimeGlobal) header.push(`const __k = globalThis.${this.opts.runtimeGlobal === true ? '__krasl_runtime' : this.opts.runtimeGlobal};`);
+    else header.push(`import * as __k from ${JSON.stringify(this.opts.runtimeUrl || 'krasl/runtime')};`);
     for (const imp of this.imports) header.push(imp);
-    header.push(`const __m = __k.module(import.meta.url, ${JSON.stringify(blockData)});`);
-    if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])});`);
+    const modUrl = this.opts.moduleUrl ? JSON.stringify(this.opts.moduleUrl) : 'import.meta.url';
+    header.push(`const __m = __k.module(${modUrl}, ${JSON.stringify(blockData)}${this.useSpecs.length ? `, ${JSON.stringify(this.useSpecs)}` : ''});`);
+    if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])}, __m);`);
     if (builtinDecl) header.push(builtinDecl);
     return { header, body };
   }
@@ -796,7 +799,7 @@ export class CodeGen {
   genUse(s, ctx) {
     const top = this.fnDepth === 0 && this.scope.kind === 'module';
     const lang = s.lang;
-    if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') this.usedLangs.add(lang);
+    if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') { this.usedLangs.add(lang); this.useSpecs.push([lang, s.spec]); }
     if (this.isReplRoot() && (lang === 'krasl' || lang === 'js' || lang === 'ts')) {
       let spec = s.spec;
       if (lang === 'krasl' && !/\.[a-z]+$/i.test(spec)) spec += '.krasl';
@@ -816,7 +819,7 @@ export class CodeGen {
       let spec = s.spec;
       if (lang === 'krasl' && !/\.[a-z]+$/i.test(spec)) spec += '.krasl';
       if (lang === 'krasl' && !/^(\.|\/|[a-z]+:)/i.test(spec)) spec = './' + spec;
-      const specStr = JSON.stringify(spec);
+      const specStr = JSON.stringify(this.opts.resolveImport ? this.opts.resolveImport(spec, lang) : spec);
       if (s.names) {
         const parts = s.names.map((n) => { this.declare(n.as, { kind: 'import', mutable: false }, s); return n.name === n.as && mangle(n.as) === n.as ? n.name : `${JSON.stringify(n.name).replace(/^"|"$/g, '')} as ${mangle(n.as)}`; });
         this.imports.push(`import { ${parts.join(', ')} } from ${specStr};`);

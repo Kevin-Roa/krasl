@@ -215,7 +215,7 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
       lastSig = c; lastWord = ''; i++; continue;
     }
     if (c === ')' || c === ']' || c === '}') {
-      if (depth === 0 && opts.stopAtClose && c === '}') {
+      if (depth === 0 && ((opts.stopAtClose && c === '}') || opts.stopAtAnyClose)) {
         return { tokens, end: i, depth };
       }
       stack.pop(); depth = Math.max(0, depth - 1);
