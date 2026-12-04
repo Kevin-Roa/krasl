@@ -136,6 +136,25 @@ function K.call(id, args, n, self)
   end
   return wrap(xpcall(function() return f(table.unpack(args, 1, n)) end, traceback))
 end
+-- fast path: primitive results come back unwrapped, everything else as {ok=..., r=...}
+local function fast(ok, r)
+  if ok then
+    local t = type(r)
+    if t == "number" or t == "string" or t == "boolean" or r == nil then return r end
+    return { ok = true, r = export(r) }
+  end
+  return { ok = false, err = tostring(r) }
+end
+function K.fcall(id, ...)
+  return fast(xpcall(K.handles[id], traceback, ...))
+end
+function K.mcall(id, self, ...)
+  return fast(xpcall(K.handles[id], traceback, K.handles[self], ...))
+end
+function K.fget(id, key)
+  local o = K.handles[id]
+  return fast(xpcall(function() return o[key] end, traceback))
+end
 function K.len(id) return #K.handles[id] end
 function K.tostring(id) return tostring(K.handles[id]) end
 function K.items(id)
@@ -361,7 +380,7 @@ export class LuaBackend {
         }
         if (key === 'then' || key === 'toJSON') return key === 'toJSON' ? () => be.tojs(meta) : undefined;
         if (key === 'toString') return () => be.str(meta);
-        const v = be.unwrap(K.get(id, key));
+        const v = be.fget(id, key);
         if (kind === 'obj' && typeof v === 'function' && v[LUAREF]) {
           // object method: bind self (Lua's obj:method() convention)
           const fid = v[LUAREF].id;
@@ -387,14 +406,31 @@ export class LuaBackend {
   release(id) { try { this.K.release(id); } catch {} }
 
   callRef(id, args, selfId) {
+    let simple = true;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      const t = typeof a;
+      if (a === null || a === undefined) args[i] = undefined;
+      else if (t !== 'number' && t !== 'string' && t !== 'boolean') { simple = false; break; }
+    }
+    if (simple) {
+      const res = selfId == null ? this.K.fcall(id, ...args) : this.K.mcall(id, selfId, ...args);
+      if (res === null || res === undefined || typeof res !== 'object') return res ?? null;
+      return this.unwrap(res);
+    }
     const res = this.K.call(id, this.toLua(args), args.length, selfId ?? undefined);
+    return this.unwrap(res);
+  }
+  fget(id, key) {
+    const res = this.K.fget(id, key);
+    if (res === null || res === undefined || typeof res !== 'object') return res ?? null;
     return this.unwrap(res);
   }
 
   items(id) { return this.K.items(id).map(([k, v]) => [k, this.fromLua(v)]); }
 
   // ---- backend interface used by the core ----
-  getattr(meta, name) { return this.unwrap(this.K.get(meta.id, name)); }
+  getattr(meta, name) { return this.fget(meta.id, name); }
   setattr(meta, name, v) { this.unwrap(this.K.set(meta.id, name, this.toLua(v))); }
   getitem(meta, key) { return this.unwrap(this.K.get(meta.id, typeof key === 'number' ? key + 1 : key)); }
   setitem(meta, key, v) { this.unwrap(this.K.set(meta.id, typeof key === 'number' ? key + 1 : key, this.toLua(v))); }

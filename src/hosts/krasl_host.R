@@ -35,48 +35,89 @@ local({
   NULLV <- NA # JSON null inside wire structures
 
   # ------------------------------------------------------------- output capture
-  cap_start <- function() {
-    K$cap_lines <- character(0)
-    K$cap <- textConnection("krasl_cap_buf", "w", local = TRUE)
+  # R's stdout is diverted (once, permanently) into a text connection; new complete lines
+  # are forwarded to Krasl before every outgoing message so output ordering is preserved.
+  K$sent <- 0L
+  cap_open <- function() {
+    K$cap <- textConnection(NULL, "w")
     sink(K$cap, type = "output")
+    K$sent <- 0L
   }
-  cap_stop <- function() {
-    if (is.null(K$cap)) return(character(0))
-    sink(type = "output")
-    lines <- textConnectionValue(K$cap)
-    close(K$cap)
-    K$cap <- NULL
-    lines
-  }
-  cap_flush <- function() {
+  out_flush <- function(final = FALSE) {
     if (is.null(K$cap)) return(invisible())
-    lines <- cap_stop()
-    if (length(lines)) raw_send(list(op = "out", fd = 1L, data = paste0(paste(lines, collapse = "\n"), "\n")))
-    cap_start()
+    if (final || K$sent > 2000L) {
+      sink(type = "output")
+      lines <- textConnectionValue(K$cap)
+      close(K$cap)
+      K$cap <- NULL
+      if (length(lines) > K$sent) raw_send(list(op = "out", fd = 1L, data = paste0(paste(lines[(K$sent + 1L):length(lines)], collapse = "\n"), "\n")))
+      if (!final) cap_open()
+      return(invisible())
+    }
+    lines <- textConnectionValue(K$cap)
+    n <- length(lines)
+    if (n > K$sent) {
+      raw_send(list(op = "out", fd = 1L, data = paste0(paste(lines[(K$sent + 1L):n], collapse = "\n"), "\n")))
+      K$sent <- n
+    }
+  }
+
+  # ------------------------------------------------------------- JSON writer
+  # A lean serializer for wire structures (jsonlite::toJSON costs ~175us per small message;
+  # this is ~10x faster for typical bridge traffic). Lists marked I() are arrays, named
+  # lists are objects, length-1 atomics are scalars, longer atomics are arrays.
+  SPECIAL_CHARS <- "[\"\\\\\001-\037\177]"
+  json_str <- function(s) {
+    out <- paste0("\"", s, "\"")
+    bad <- grepl(SPECIAL_CHARS, s, useBytes = TRUE)
+    if (any(bad)) out[bad] <- vapply(s[bad], function(v) as.character(jsonlite::toJSON(v, auto_unbox = TRUE)), "")
+    out[is.na(s)] <- "null"
+    out
+  }
+  json_num <- function(x) {
+    if (is.integer(x)) { s <- as.character(x); s[is.na(x)] <- "null"; return(s) }
+    s <- sprintf("%.15g", x)
+    bad <- !is.na(x) & as.numeric(s) != x
+    if (any(bad)) s[bad] <- sprintf("%.17g", x[bad])
+    s[is.na(x)] <- "null"
+    s
+  }
+  to_json <- function(x) {
+    if (is.null(x)) return("null")
+    if (inherits(x, "json")) return(as.character(x))
+    if (is.list(x)) {
+      nm <- names(x)
+      if (is.null(nm)) {
+        if (!length(x)) return("[]")
+        return(paste0("[", paste(vapply(x, to_json, "", USE.NAMES = FALSE), collapse = ","), "]"))
+      }
+      if (!length(x)) return("{}")
+      return(paste0("{", paste0(json_str(nm), ":", vapply(x, to_json, "", USE.NAMES = FALSE), collapse = ","), "}"))
+    }
+    if (is.logical(x)) v <- ifelse(is.na(x), "null", ifelse(x, "true", "false"))
+    else if (is.numeric(x)) v <- json_num(x)
+    else if (is.character(x)) v <- json_str(enc2utf8(x))
+    else v <- json_str(as.character(x))
+    if (length(x) == 1 && !inherits(x, "AsIs")) return(v)
+    paste0("[", paste(v, collapse = ","), "]")
   }
 
   # ------------------------------------------------------------- transport
   raw_send <- function(msg) {
     if (length(K$pending_release)) {
-      msg$rel <- K$pending_release
+      msg$rel <- I(lapply(K$pending_release, function(p) I(c(p[[1]], p[[2]]))))
       K$pending_release <- list()
     }
-    txt <- jsonlite::toJSON(msg, auto_unbox = TRUE, null = "null", na = "null", digits = NA,
-                            json_verbatim = TRUE, force = TRUE)
-    writeChar(paste0(enc2utf8(as.character(txt)), "\n"), con, eos = NULL, useBytes = TRUE)
+    writeChar(paste0(to_json(msg), "\n"), con, eos = NULL, useBytes = TRUE)
     flush(con)
   }
   send <- function(msg) {
-    if (!is.null(K$cap)) {
-      lines <- cap_stop()
-      if (length(lines)) raw_send(list(op = "out", fd = 1L, data = paste0(paste(lines, collapse = "\n"), "\n")))
-      raw_send(msg)
-      cap_start()
-    } else raw_send(msg)
+    out_flush()
+    raw_send(msg)
   }
   recv <- function() {
     line <- readLines(con, n = 1L, encoding = "UTF-8", warn = FALSE)
-    if (!length(line)) quit(save = "no", status = 0)
+    if (!length(line)) { out_flush(final = TRUE); quit(save = "no", status = 0) }
     jsonlite::fromJSON(line, simplifyVector = FALSE)
   }
 
@@ -513,14 +554,10 @@ local({
   assign("as.list.krasl_js", function(x, ...) request(list(op = "topy", ref = attr(x, "krasl_id"))), envir = globalenv())
 
   # ------------------------------------------------------------- main loop
+  cap_open()
   repeat {
     m <- recv()
     if (!is.null(m$rel)) release(m$rel)
-    if (!is.null(m$op)) {
-      cap_start()
-      handle(m)
-      lines <- cap_stop()
-      if (length(lines)) raw_send(list(op = "out", fd = 1L, data = paste0(paste(lines, collapse = "\n"), "\n")))
-    }
+    if (!is.null(m$op)) handle(m)
   }
 })

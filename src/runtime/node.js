@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, readSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as core from './core.js';
 import { RemoteBackend } from './remote.js';
-import { NodeTransport, findPython, findRscript, hostScript } from './node/transport.js';
+import { NodeTransport, findRscript, hostScript, pythonTransport } from './node/transport.js';
 import { LuaBackend } from './lua.js';
 
 export * from './core.js';
@@ -39,7 +39,7 @@ core.setHost({
   fileOf: (url) => (url.startsWith('file:') ? fileURLToPath(url) : url),
 });
 
-core.registerBackend('py', (rt) => new RemoteBackend('py', new NodeTransport('py', hostScript('krasl_host.py'), findPython(), ['-u']), rt));
+core.registerBackend('py', (rt) => new RemoteBackend('py', pythonTransport(hostScript('krasl_host.py')), rt));
 core.registerBackend('r', (rt) => new RemoteBackend('r', new NodeTransport('r', hostScript('krasl_host.R'), findRscript()), rt));
 
 let lua = null;

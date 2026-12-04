@@ -667,7 +667,7 @@ export class CodeGen {
         if (v.type === 'Nil') return `${acc} == null`;
         return `${acc} === ${this.expr(v)}`;
       }
-      case 'RangePattern': return `(${acc} >= ${this.expr(p.lo)} && ${acc} ${p.inclusive ? '<=' : '<'} ${this.expr(p.hi)})`;
+      case 'RangePattern': return `(typeof ${acc} === typeof ${this.expr(p.lo)} && ${acc} >= ${this.expr(p.lo)} && ${acc} ${p.inclusive ? '<=' : '<'} ${this.expr(p.hi)})`;
       case 'ValuePattern': return `__k.eq(${acc}, ${this.expr(p.value)})`;
       case 'TypePattern': {
         binds.push({ name: p.name, access: acc });

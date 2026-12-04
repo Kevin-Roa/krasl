@@ -766,7 +766,13 @@ export class Parser {
 
   parseIndexOrSlice(object, t) {
     let start = null, end = null, step = null, isSlice = false;
-    if (!this.isOp(':')) start = this.parseExpr();
+    if (!this.isOp(':') && !this.isOp('::')) start = this.parseExpr();
+    if (this.eatOp('::')) {
+      // a[::step] / a[s::step]
+      if (!this.isOp(']')) step = this.parseExpr();
+      this.expectOp(']');
+      return this.node('Slice', t, { object, start, end: null, step });
+    }
     if (this.eatOp(':')) {
       isSlice = true;
       if (!this.isOp(']') && !this.isOp(':')) end = this.parseExpr();

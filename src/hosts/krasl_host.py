@@ -20,12 +20,9 @@ PY_KIND_FUNC = "f"
 PY_KIND_CLASS = "c"
 PY_KIND_OTHER = "o"
 
-_np = None
 def _numpy():
-    global _np
-    if _np is None:
-        _np = sys.modules.get("numpy") or False
-    return _np or None
+    # only use numpy if the program already imported it (never import it implicitly)
+    return sys.modules.get("numpy")
 
 
 class JsError(Exception):
@@ -552,6 +549,9 @@ class Host:
                 dt = {"f": "f", "i": "i", "u": "u"}[o.dtype.kind] + str(o.dtype.itemsize)
                 if dt == "f2":
                     o = o.astype(np.float32); dt = "f4"
+                if dt in ("i8", "u8"):
+                    # JS numbers are doubles: 64-bit ints travel as float64 (exact up to 2**53)
+                    o = o.astype(np.float64); dt = "f8"
                 return _Raw({"$b": base64.b64encode(np.ascontiguousarray(o).tobytes()).decode("ascii"), "dt": dt, "ta": 1})
             return o.tolist()
         mod = type(o).__module__ or ""
@@ -711,6 +711,54 @@ class SocketTransport:
         return self.loads(line)
 
 
+class PipeTransport:
+    """Length-prefixed frames over OS pipes (Windows named pipe or POSIX FIFOs).
+
+    Node reads/writes these synchronously from its main thread, which makes a round trip
+    several times cheaper than a socket + worker-thread relay.
+    """
+
+    def __init__(self, rfd, wfd):
+        import struct
+        self.r = os.fdopen(rfd, "rb", buffering=1 << 16)
+        self.wfd = wfd
+        self.pack = struct.Struct("<I").pack
+        self.unpack = struct.Struct("<I").unpack
+        self.loads = json.loads
+        self.dumps = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
+
+    def send(self, msg):
+        data = self.dumps(msg).encode("utf-8")
+        buf = memoryview(self.pack(len(data)) + data)
+        while buf:
+            n = os.write(self.wfd, buf)
+            buf = buf[n:]
+
+    def recv(self):
+        hdr = self.r.read(4)
+        if len(hdr) < 4:
+            return None
+        (n,) = self.unpack(hdr)
+        data = self.r.read(n)
+        if len(data) < n:
+            return None
+        return self.loads(data)
+
+    @staticmethod
+    def windows(name):
+        import _winapi, msvcrt
+        h = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_DUPLEX, 0, 1, 1 << 16, 1 << 16, 0, _winapi.NULL)
+        _winapi.ConnectNamedPipe(h, _winapi.NULL)
+        fd = msvcrt.open_osfhandle(h, 0)
+        return PipeTransport(fd, os.dup(fd))
+
+    @staticmethod
+    def fifos(to_py, from_py):
+        rfd = os.open(to_py, os.O_RDONLY)
+        wfd = os.open(from_py, os.O_WRONLY)
+        return PipeTransport(rfd, wfd)
+
+
 class _Writer(io.TextIOBase):
     def __init__(self, host, fd):
         self.host = host
@@ -743,8 +791,14 @@ def install_io(host):
 
 
 def main():
-    port = int(sys.argv[1])
-    t = SocketTransport(port)
+    spec = sys.argv[-1]
+    if spec.startswith("pipe:"):
+        t = PipeTransport.windows(spec[5:])
+    elif spec.startswith("fifo:"):
+        a, b = spec[5:].split("|")
+        t = PipeTransport.fifos(a, b)
+    else:
+        t = SocketTransport(int(spec))
     host = Host(t)
     install_io(host)
     sys.argv = [sys.argv[0]]
