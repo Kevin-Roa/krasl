@@ -876,10 +876,16 @@ export class Parser {
       // format spec: "{value:.2f}" / "{n:>8}"
       const m = /^(.*?[^:=!<>]):([<>^]?\d*(?:\.\d+)?[a-z%]?)$/.exec(src.trim());
       if (m && !/[?]/.test(m[1]) && /^[<>^]?\d*(\.\d+)?[a-z%]?$/.test(m[2]) && m[2] !== '') { src = m[1]; fmt = m[2]; }
-      const sub = new Parser(src, this.file);
-      sub.parenStack = [true];
-      const expr = sub.parseExpr();
-      if (sub.tok.t !== 'eof') throw this.error(`invalid interpolation '{${p.expr}}'`, t);
+      let expr;
+      try {
+        const sub = new Parser(src, this.file);
+        sub.parenStack = [true];
+        expr = sub.parseExpr();
+        if (sub.tok.t !== 'eof') throw new Error('trailing tokens');
+      } catch (e) {
+        const hint = src.trim() === '' ? " (use \\{ for a literal brace, or a single-quoted string)" : '';
+        throw this.error(`invalid interpolation '{${p.expr}}' in string${hint}`, t);
+      }
       return { expr, fmt };
     });
     return this.node('Template', t, { parts });

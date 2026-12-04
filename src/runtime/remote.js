@@ -183,6 +183,7 @@ export class RemoteBackend {
       case 'function': {
         const meta = v[FOREIGN];
         if (meta && meta.backend === this) return { $r: meta.id, o: this.lang };
+        if (meta) return { $r: jsRef(v), o: 'js', t: meta.type || 'function', c: 1 };
         return { $r: jsRef(v), o: 'js', t: v.name || 'function', c: 1 };
       }
     }

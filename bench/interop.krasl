@@ -1,0 +1,21 @@
+py { def inc(x): return x + 1 }
+lua { function linc(x) return x + 1 end }
+r { rinc <- function(x) x + 1 }
+fn kinc(x) => x + 1
+fn bench(label, f, n) {
+  let t0 = time()
+  var acc = 0
+  for i in 0..n { acc = f(acc) }
+  let dt = time() - t0
+  print("{label:<8} {n:>7} calls  {dt * 1e6 / n:>8.2f} us/call  (acc={acc})")
+}
+bench("krasl", kinc, 1000000)
+bench("lua", linc, 100000)
+bench("python", inc, 20000)
+bench("r", rinc, 5000)
+use py numpy as np
+let big = list(0..100000)
+let t0 = time()
+let arr = np.array(big)
+let back = tojs(arr)
+print("100k ints to numpy and back: {(time() - t0) * 1000:.1f} ms; back is {type(back)} len {len(back)}")
