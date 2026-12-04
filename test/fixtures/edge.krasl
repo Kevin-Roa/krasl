@@ -1,0 +1,36 @@
+use "./lib/modA" { get_secret, tag }
+py> secret = "main's python value"
+print(tag, get_secret(), py`secret`)
+# deep mutual recursion Krasl <-> Python
+fn kdown(n) => if n == 0 { 0 } else { 1 + pydown(n - 1) }
+py {
+  def pydown(n):
+      return 0 if n == 0 else 1 + kdown(n - 1)
+}
+print("depth", kdown(200))
+# python generator consumed lazily from Krasl
+py {
+  def naturals():
+      i = 0
+      while True:
+          yield i
+          i += 1
+}
+var got = []
+for n in naturals() { if n >= 5 { break }; got.push(n) }
+print(got)
+let d = py`{"α": 1, "β": [2, "γ"], "none": None}`
+for k, v in d { print(k, v) }
+print(r`toupper("héllo ✓")`, lua`string.upper("abc") .. " ✓"`, py`"✓".encode("utf-8")`)
+py {
+  class Counter:
+      def __init__(self): self.n = 0
+      def inc(self, by=1):
+          self.n += by
+          return self
+}
+let c = Counter()
+c.inc().inc(by=5)
+print(c.n)
+c.n = 100
+print(py`c.n` == 100 or c.n)

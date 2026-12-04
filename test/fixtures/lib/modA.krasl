@@ -1,0 +1,3 @@
+py> secret = "A's python value"
+export fn get_secret() => py`secret`
+export let tag = "modA"

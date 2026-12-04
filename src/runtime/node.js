@@ -56,7 +56,7 @@ export function setArgs(args) { core.host.args = args; }
 export async function replImport(spec) {
   const { createRequire } = await import('node:module');
   const path = await import('node:path');
-  if (/^\.\.?[\/]/.test(spec) || path.isAbsolute(spec)) return import(pathToFileURL(path.resolve(process.cwd(), spec)).href);
+  if (/^\.\.?[\\/]/.test(spec) || path.isAbsolute(spec)) return import(pathToFileURL(path.resolve(process.cwd(), spec)).href);
   if (spec.startsWith('node:')) return import(spec);
   try {
     const req = createRequire(path.join(process.cwd(), 'noop.js'));

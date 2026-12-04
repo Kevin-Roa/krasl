@@ -14,7 +14,7 @@ const dir = join(here, 'fixtures');
 const has = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8' }).status === 0; } catch { return false; } };
 const pythonOk = has(process.env.KRASL_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-c', 'import numpy']);
 const rOk = findRscript().some(([cmd]) => has(cmd, ['-e', 'invisible(requireNamespace("jsonlite"))']));
-const needs = { python: pythonOk, r: rOk, polyglot: pythonOk && rOk };
+const needs = { python: pythonOk, r: rOk, polyglot: pythonOk && rOk, edge: pythonOk && rOk };
 
 for (const f of readdirSync(dir).filter((x) => x.endsWith('.krasl')).sort()) {
   const name = f.replace(/\.krasl$/, '');

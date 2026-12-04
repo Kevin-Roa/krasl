@@ -549,7 +549,7 @@ class Host:
 
     def op_iter(self, m):
         it = iter(self.obj(m))
-        return self.make_ref(it)
+        return _Raw(self.make_ref(it))
 
     def op_next(self, m):
         it = self.obj(m)

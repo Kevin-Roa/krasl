@@ -63,7 +63,7 @@ function compileCmd(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-o' || a === '--out') out = argv[++i];
-    else if (a === '--browser') { runtimeUrl = 'krasl/browser'; asyncLangs = ['r']; }
+    else if (a === '--browser') { runtimeUrl = 'krasl/runtime/browser'; asyncLangs = ['r']; }
     else if (a === '--runtime') runtimeUrl = argv[++i];
     else file = a;
   }
@@ -90,8 +90,6 @@ function createSession() {
     async run(src) {
       const ast = parse(src, '<repl>');
       const gen = new CodeGen({ file: '<repl>', src, repl: true, replScope: scope, blockBase: mod.blocks.length, tsTransform });
-      const { compile: _c } = await import('../src/compiler/index.js');
-      void _c;
       const { header, body } = gen.generate(ast);
       for (const [k, v] of gen.rootScope.vars) scope.set(k, v);
       const code = [...header, body.replace(/\u0001\d+\u0001/g, '')].join('\n');
