@@ -14,12 +14,15 @@
     "./runtime/browser": "./src/runtime/browser.js",
     "./dist/*": "./dist/*",
     "./register": "./src/register.js",
-    "./browser": "./src/browser.js"
+    "./browser": "./src/browser.js",
+    "./compiler/foreign": "./src/compiler/foreign.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
     "build": "node scripts/build.js",
-    "serve": "node scripts/serve.js"
+    "serve": "node scripts/serve.js",
+    "site:dev": "npm run dev -w krasl-site",
+    "site:build": "npm run build -w krasl-site"
   },
   "engines": {
     "node": ">=20"
@@ -30,7 +33,21 @@
     "wasmoon": "^1.16.0"
   },
   "devDependencies": {
+    "@farmfe/core": "^2.0.1",
+    "@rsbuild/core": "^2.3.8",
+    "@rspack/core": "^2.3.6",
     "esbuild": "^0.28.2",
-    "pyodide": "^314.0.8"
-  }
+    "krasl": "file:.",
+    "pyodide": "^314.0.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rolldown": "^1.4.0",
+    "rollup": "^4.70.0",
+    "vite": "^8.4.1",
+    "webpack": "^5.113.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "site"
+  ]
 }

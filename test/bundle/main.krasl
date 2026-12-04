@@ -1,0 +1,14 @@
+# Bundled by every supported bundler through unplugin-krasl, then executed with Node.
+use "./util" {double, shout}
+use lua "./lib/score.lua" as score
+use js "node:path" as path
+
+py> import math
+let xs = [1, 2, 3, 4]
+let total = xs |> map(_, double) |> sum
+print(shout("bundled"), total)
+print("lua:", score.grade(91), score.grade(42))
+print("py:", py`round(math.sqrt(total), 3)`)
+print("js:", path.basename("/a/b/c.txt"))
+let el = jsx`<p className="x">{total}</p>`
+print("jsx:", el.type, el.props.children)
