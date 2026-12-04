@@ -1,0 +1,13 @@
+use "../lib/markdown" {code_html}
+
+# A highlighted code block (the same markup the docs use, including Copy and Try it)
+export fn CodeBlock({code, lang = "krasl"}) {
+  let html = code_html(code.trim(), lang)
+  jsx { <div dangerouslySetInnerHTML={{ __html: html }} /> }
+}
+
+export fn LangPill({lang}) {
+  let names = {krasl: "Krasl", py: "Python", r: "R", lua: "Lua", js: "JavaScript", ts: "TypeScript", jsx: "JSX"}
+  let color = lang == "jsx" ? "js" : lang
+  jsx { <span className="pill"><i style={{ background: `var(--lang-${color})` }} />{names[lang] ?? lang}</span> }
+}

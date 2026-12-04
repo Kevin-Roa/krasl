@@ -1,0 +1,149 @@
+# Syntax highlighting for Krasl and every language it embeds, written in Krasl.
+#
+# highlight(code, lang) returns HTML. In Krasl code, embedded regions (py> lines, r { } blocks,
+# lua`inline`, jsx { }) are found with the real compiler's block scanner, then highlighted with
+# that language's own rules, so a Python string inside a Krasl file looks like a Python string.
+use js "krasl/compiler/foreign" {findBlockEnd, LANG_ALIASES}
+
+fn rx(src) => RegExp(src, "y")
+fn words(s) => set(s.words())
+
+let KEYWORDS = {
+  krasl: words("let var fn class if elif else match for in while loop break continue return try catch finally throw yield await async defer do use export as and or not is static get set init extends new"),
+  py: words("False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case self"),
+  r: words("if else repeat while function for in next break TRUE FALSE NULL Inf NaN NA library require return"),
+  lua: words("and break do else elseif end false for function goto if in local nil not or repeat return then true until while self"),
+  js: words("break case catch class const continue debugger default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield async await interface type enum implements readonly as keyof"),
+  sh: words("npm npx node krasl cd export"),
+}
+let CONSTANTS = words("true false nil None True False TRUE FALSE NULL null undefined self this")
+let BUILTINS = words("print len range str num int float bool list dict set type map filter reduce sum min max sorted reversed zip enumerate any all repr json sleep assert keys values items abs round input")
+
+let NUM = rx(`\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?n?)\b`)
+let IDENT = rx(`[A-Za-z_$][\w$]*`)
+let WORDCH = RegExp(`[\w$]`)
+let DQ = `"(?:\\.|[^"\\\n])*"`
+let SQ = `'(?:\\.|[^'\\\n])*'`
+let BT = `\x60(?:\\[\s\S]|[^\x60\\])*\x60`
+
+let RULES = {
+  krasl: [["com", rx(`#\[[\s\S]*?\]#|#.*`)], ["str", rx(`"""[\s\S]*?"""|'''[\s\S]*?'''|` + DQ + "|" + SQ + `|\x60[^\x60]*\x60`)]],
+  py: [["com", rx(`#.*`)], ["str", rx(`[rRbBuUfF]{0,2}(?:"""[\s\S]*?"""|'''[\s\S]*?'''|` + DQ + "|" + SQ + ")")], ["dec", rx(`@[\w.]+`)]],
+  r: [["com", rx(`#.*`)], ["str", rx(DQ + "|" + SQ + `|\x60[^\x60]*\x60`)], ["op", rx(`<<-|<-|->|%>%|\|>`)]],
+  lua: [["com", rx(`--\[(=*)\[[\s\S]*?\]\1\]|--.*`)], ["str", rx(`\[(=*)\[[\s\S]*?\]\1\]|` + DQ + "|" + SQ)]],
+  js: [["com", rx(`//.*|/\*[\s\S]*?\*/`)], ["str", rx(DQ + "|" + SQ + "|" + BT)], ["tag", rx(`</?[A-Z][\w.]*|</?[a-z][\w.-]*(?=[\s/>])|/>`)]],
+  sh: [["com", rx(`#.*`)], ["str", rx(DQ + "|" + SQ)]],
+  json: [["str", rx(DQ)]],
+}
+let ALIASES = {
+  krasl: "krasl", kr: "krasl", py: "py", python: "py", r: "r", R: "r", lua: "lua",
+  js: "js", javascript: "js", ts: "js", typescript: "js", jsx: "js", tsx: "js", mjs: "js",
+  sh: "sh", bash: "sh", shell: "sh", console: "sh", json: "json",
+}
+
+fn esc(s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+fn span(cls, text) => "<span class=\"hl-{cls}\">{esc(text)}</span>"
+
+fn lang_of(name) => ALIASES[name ?? ""] ?? nil
+
+export fn highlight(code, lang = "krasl") {
+  let l = lang_of(lang)
+  if l == nil { return esc(code) }
+  scan(code, l)
+}
+
+fn scan(code, lang) {
+  let rules = RULES[lang] ?? []
+  let kws = KEYWORDS[lang] ?? set()
+  let out = []
+  var i = 0
+  var plain = ""
+  var prev_word = ""
+  fn flush() { if plain != "" { out.push(esc(plain)); plain = "" } }
+
+  while i < len(code) {
+    # strings, comments and other language-specific tokens
+    var matched = false
+    for [cls, re] in rules {
+      re.lastIndex = i
+      let m = re.exec(code)
+      if m != nil and len(m[0]) > 0 {
+        flush()
+        out.push(span(cls, m[0]))
+        i += len(m[0])
+        matched = true
+        break
+      }
+    }
+    if matched { continue }
+
+    let c = code[i]
+    # numbers (not in the middle of an identifier)
+    if c >= "0" and c <= "9" and not (i > 0 and WORDCH.test(code[i - 1])) {
+      NUM.lastIndex = i
+      let m = NUM.exec(code)
+      if m != nil {
+        flush(); out.push(span("num", m[0])); i += len(m[0]); continue
+      }
+    }
+
+    IDENT.lastIndex = i
+    let m = IDENT.exec(code)
+    if m != nil and not (i > 0 and WORDCH.test(code[i - 1])) {
+      let word = m[0]
+      let after = i + len(word)
+      flush()
+      if lang == "krasl" and word in LANG_ALIASES and code[i - 1] != "." {
+        let embedded = embed(code, i, word, after)
+        if embedded != nil {
+          out.push(embedded.html)
+          i = embedded.end
+          prev_word = word
+          continue
+        }
+        if prev_word == "use" { out.push(span("tag", word)); i = after; prev_word = word; continue }
+      }
+      let cls = if word in CONSTANTS { "con" }
+        elif word in kws { "kw" }
+        elif lang == "krasl" and word in BUILTINS and code[after] == "(" { "bi" }
+        elif word[0] >= "A" and word[0] <= "Z" and lang != "sh" { "ty" }
+        elif code[after] == "(" { "fn" }
+        else { nil }
+      out.push(cls != nil ? span(cls, word) : esc(word))
+      prev_word = word
+      i = after
+      continue
+    }
+
+    plain += c
+    i += 1
+  }
+  flush()
+  "".join(out)
+}
+
+# An embedded region starting at a language tag: `py> line`, `` py`inline` `` or `py { block }`.
+fn embed(code, start, word, after) {
+  let lang = lang_of(word) ?? "js"
+  let tag = (text) => span("tag", text)
+  if code[after] == ">" and (after + 1 >= len(code) or " \t\n".includes(code[after + 1])) {
+    var end = code.indexOf("\n", after)
+    if end < 0 { end = len(code) }
+    return {html: tag(word + ">") + "<span class=\"hl-embed\">{scan(code[after + 1:end], lang)}</span>", end}
+  }
+  if code[after] == "`" {
+    let end = code.indexOf("`", after + 1)
+    if end < 0 { return nil }
+    return {html: tag(word) + span("tag", "`") + "<span class=\"hl-embed\">{scan(code[after + 1:end], lang)}</span>" + span("tag", "`"), end: end + 1}
+  }
+  var j = after
+  while code[j] == " " or code[j] == "\t" { j += 1 }
+  if code[j] == '{' {
+    let close = findBlockEnd(word, code, j + 1)
+    if close < 0 { return nil }
+    let html = tag(word) + esc(code[after:j]) + tag("\{") +
+      "<span class=\"hl-embed\">{scan(code[j + 1:close], lang)}</span>" + tag("}")
+    return {html, end: close + 1}
+  }
+  nil
+}

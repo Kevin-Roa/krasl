@@ -1,0 +1,22 @@
+{
+  "name": "krasl-site",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The Krasl documentation site, written in Krasl (React + Vite + unplugin-krasl)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "marked": "^18.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "krasl": "*",
+    "unplugin-krasl": "*",
+    "vite": "^8.0.0"
+  }
+}

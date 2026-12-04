@@ -1,0 +1,6 @@
+# Entry point of the Krasl docs site (yes, the whole site is written in Krasl)
+use js "react-dom/client" {createRoot}
+use js "./styles.css"
+use "./App" {App}
+
+createRoot(document.getElementById("root")).render(jsx`<App />`)

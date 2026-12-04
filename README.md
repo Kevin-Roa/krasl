@@ -35,7 +35,7 @@ let top = xs |> sorted |> reversed |> .slice(0, 3)            # Krasl's own pipe
   |---|---|
   | package / file | `use py pandas as pd`, `use r "./model.R" as model`, `use lua "./util.lua"`, `use js "lodash" as _` |
   | definition | `fn mean(xs) py { return sum(xs) / len(xs) }` |
-  | block | `py { ... }`, `r { ... }`, `lua { ... }`, `js { ... }`, `ts { ... }` |
+  | block | `py { ... }`, `r { ... }`, `lua { ... }`, `js { ... }`, `ts { ... }`, `jsx { ... }`, `tsx { ... }` |
   | line | `py> import math`, `let m = r> mean(xs)` |
   | sub-expression | `` let n = py`len(data)` + 1 `` |
 
@@ -71,6 +71,24 @@ import { run, runFile, compile } from 'krasl';
 await run('print("hello from", py`__import__("sys").version`)');
 ```
 
+In a bundler, add [`unplugin-krasl`](packages/unplugin-krasl) and import `.krasl` files directly. It works with Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm:
+
+```js
+// vite.config.js
+import krasl from 'unplugin-krasl/vite'
+export default { plugins: [krasl()] }
+```
+
+React components can be written in Krasl, with markup in `jsx { }` blocks:
+
+```krasl
+use js "react" {useState}
+export fn Counter() {
+  let [n, setN] = useState(0)
+  jsx { <button onClick={() => setN(n + 1)}>clicked {n} times</button> }
+}
+```
+
 In the browser (build with `npm run build`, try `npm run serve` → `/examples/browser/`):
 
 ```html
@@ -83,10 +101,28 @@ In the browser (build with `npm run build`, try `npm run serve` → `/examples/b
 
 ## Documentation
 
+The documentation site lives in [`site/`](site). It's a React app written entirely in Krasl and built with Vite and `unplugin-krasl`, and it has a live playground. Run it with `npm run site:dev`, or build it with `npm run site:build`.
+
+- [Getting started](docs/getting-started.md): install, a first program, the CLI.
 - [Language reference](docs/language.md): syntax, types, control flow, classes, patterns, modules and the standard library.
 - [Polyglot interop](docs/interop.md): the embedding forms, how values cross, scoping rules, errors, and per-language notes.
+- [React & JSX](docs/react.md): components written in Krasl, server rendering.
+- [Bundlers & browsers](docs/bundlers.md): `unplugin-krasl` for every major bundler, and plain `<script>` tags.
 - [Architecture & performance](docs/architecture.md): compiler, runtime, the bridges, benchmarks, and browser internals.
-- [Examples](examples/): `hello.krasl`, `data_pipeline.krasl`, `web_scrape_like.krasl`, and the [browser playground](examples/browser/index.html).
+
+## Examples
+
+| file | what it does |
+|---|---|
+| [polyglot_lisp.krasl](examples/polyglot_lisp.krasl) | a Lisp interpreter in Krasl whose standard library is Python, R, Lua and JS (`(py:math.factorial 20)`) |
+| [mandelbrot_race.krasl](examples/mandelbrot_race.krasl) | the same fractal in Krasl, Lua and NumPy, timed and checked for agreement |
+| [game_of_life.krasl](examples/game_of_life.krasl) | Lua steps the board, Krasl draws it with half-blocks, R summarises the population |
+| [markov_haiku.krasl](examples/markov_haiku.krasl) | Python learns a Markov chain, Lua counts syllables, Krasl writes 5-7-5 poems |
+| [dice_lab.krasl](examples/dice_lab.krasl) | Lua rolls a million dice, R's chi-squared test catches the loaded ones |
+| [maze.krasl](examples/maze.krasl) | Lua carves a maze, Krasl solves it with BFS, Python's A* double-checks |
+| [callback_inception.krasl](examples/callback_inception.krasl) | one call dives Krasl → Python → R → Lua → JS → Krasl and back |
+| [jsx_ssr.krasl](examples/jsx_ssr.krasl) | Python stats + R trend + JSX, rendered to an HTML report with react-dom/server |
+| [data_pipeline.krasl](examples/data_pipeline.krasl), [hello.krasl](examples/hello.krasl), [web_scrape_like.krasl](examples/web_scrape_like.krasl) | the basics |
 
 ## Project layout
 
@@ -99,7 +135,9 @@ src/runtime/node/         synchronous transports (pipes / worker relay)
 src/runtime/lua.js        in-process Lua 5.4 (WebAssembly)
 src/runtime/browser.js    Pyodide / webR / wasmoon backends
 src/hosts/                Python and R host programs serving the bridge protocol
-test/                     unit + end-to-end fixture tests (npm test)
+packages/unplugin-krasl/  bundler plugin (Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild, Farm)
+site/                     the documentation site, written in Krasl (React + Vite)
+test/                     unit, fixture, example and bundler tests (npm test)
 ```
 
 ## License

@@ -1,0 +1,97 @@
+# Documentation pages, rendered from the markdown files in /docs
+use js "react" {useState, useEffect, useMemo, useRef}
+use "../lib/markdown" {render_markdown}
+use "../components/Icons" {Menu}
+use js "../../../docs/getting-started.md?raw" as getting_started
+use js "../../../docs/language.md?raw" as language
+use js "../../../docs/interop.md?raw" as interop
+use js "../../../docs/react.md?raw" as react_doc
+use js "../../../docs/bundlers.md?raw" as bundlers
+use js "../../../docs/architecture.md?raw" as architecture
+
+let PAGES = [
+  {slug: "getting-started", title: "Getting started", group: "Introduction", source: getting_started},
+  {slug: "language", title: "Language reference", group: "Krasl", source: language},
+  {slug: "interop", title: "Interop", group: "Polyglot", source: interop},
+  {slug: "react", title: "React & JSX", group: "Polyglot", source: react_doc},
+  {slug: "bundlers", title: "Bundlers & browsers", group: "Tooling", source: bundlers},
+  {slug: "architecture", title: "Architecture", group: "Internals", source: architecture},
+]
+
+fn Sidebar({current, open, onNavigate}) {
+  let groups = []
+  for p in PAGES {
+    if len(groups) == 0 or groups[-1].name != p.group { groups.push({name: p.group, pages: []}) }
+    groups[-1].pages.push(p)
+  }
+  let sections = groups.map((g) => jsx`
+    <div key={g.name}>
+      <h4>{g.name}</h4>
+      {g.pages.map((p) => <a key={p.slug} href={"#/docs/" + p.slug} className={p.slug === current ? "active" : ""} onClick={onNavigate}>{p.title}</a>)}
+    </div>`)
+  jsx { <aside className={"sidebar" + (open ? " open" : "")} aria-label="Documentation">{sections}</aside> }
+}
+
+# highlight the section currently in view
+fn useActiveHeading(ids) {
+  let [active, setActive] = useState(nil)
+  useEffect(() => {
+    let onscroll = () => {
+      var cur = ids[0]
+      for id in ids {
+        let el = document.getElementById(id)
+        if el != nil and el.getBoundingClientRect().top < 120 { cur = id }
+      }
+      setActive(cur)
+    }
+    onscroll()
+    addEventListener("scroll", onscroll, {passive: true})
+    () => removeEventListener("scroll", onscroll)
+  }, [ids.join(",")])
+  active
+}
+
+fn Toc({slug, toc}) {
+  let active = useActiveHeading(toc.map(t => t.id))
+  if len(toc) == 0 { return nil }
+  let links = toc.map((t) => jsx`
+    <a key={t.id} href={"#/docs/" + slug + "/" + t.id} className={"d" + t.depth + (t.id === active ? " active" : "")}>{t.text}</a>`)
+  jsx { <nav className="toc" aria-label="On this page"><h5>On this page</h5>{links}</nav> }
+}
+
+export fn Docs({route}) {
+  let slug = route.parts[1] ?? "getting-started"
+  let anchor = route.parts[2]
+  let index = max(0, PAGES.findIndex(p => p.slug == slug))
+  let page = PAGES[index]
+  let doc = useMemo(() => render_markdown(page.source, page.slug), [page.slug])
+  let [menu, setMenu] = useState(false)
+  let article = useRef(nil)
+
+  # scroll to the requested section (or the top of a new page)
+  useEffect(() => {
+    let el = anchor ? document.getElementById(anchor) : nil
+    if el != nil { el.scrollIntoView() } else { scrollTo(0, 0) }
+    return   # effects must not return a value (browsers' scroll methods now return promises)
+  }, [page.slug, anchor])
+
+  let prev = index > 0 ? PAGES[index - 1] : nil
+  let next = index < len(PAGES) - 1 ? PAGES[index + 1] : nil
+
+  jsx {
+    <div className="docs">
+      <Sidebar current={page.slug} open={menu} onNavigate={() => setMenu(false)} />
+      <article className="prose" ref={article}>
+        <button className="icon-btn menu-btn" onClick={() => setMenu(!menu)} aria-label="Toggle documentation menu" style={{ marginBottom: 12 }}>
+          <Menu />
+        </button>
+        <div dangerouslySetInnerHTML={{ __html: doc.html }} />
+        <div className="pager">
+          {prev ? <a href={"#/docs/" + prev.slug}><small>Previous</small>{prev.title}</a> : <span />}
+          {next ? <a className="next" href={"#/docs/" + next.slug}><small>Next</small>{next.title}</a> : <span />}
+        </div>
+      </article>
+      <Toc slug={page.slug} toc={doc.toc} />
+    </div>
+  }
+}

@@ -1,0 +1,22 @@
+# A tiny hash router: #/docs/language/strings -> {parts: ["docs", "language", "strings"], query}
+use js "react" {useState, useEffect}
+
+fn current() {
+  let h = location.hash.replace(RegExp(`^#/?`), "")
+  let q = h.indexOf("?")
+  let path = q >= 0 ? h[:q] : h
+  let query = new URLSearchParams(q >= 0 ? h[q + 1:] : "")
+  {parts: path.split("/").filter(p => p != "").map(decodeURIComponent), query}
+}
+
+export fn useRoute() {
+  let [route, setRoute] = useState(current)
+  useEffect(() => {
+    let update = () => setRoute(current())
+    addEventListener("hashchange", update)
+    () => removeEventListener("hashchange", update)
+  }, [])
+  route
+}
+
+export fn go(path) { location.hash = "#/" + path }
