@@ -1,0 +1,64 @@
+# Callback inception: one call travels Krasl → Python → R → Lua → JavaScript → Krasl and back.
+# Each language only knows the function it was handed for the next hop, plus `stamp`, a Krasl
+# function that records the journey. The answer is decorated by every layer on the way out.
+#
+#   krasl examples/callback_inception.krasl
+
+var journey = []
+fn stamp(lang) {
+  journey.push(lang)
+  print("  " + "  " * (len(journey) - 1) + "↳ {lang} (depth {len(journey)})")
+}
+
+fn krasl_core() {
+  stamp("krasl core")
+  "the core"
+}
+
+js {
+  function jsLayer(nxt) {
+    stamp("javascript")
+    return "<" + nxt().toUpperCase() + ">"
+  }
+}
+
+lua {
+  function lua_layer(nxt, js_fn)
+    stamp("lua")
+    return "~" .. js_fn(nxt) .. "~"
+  end
+}
+
+r {
+  r_layer <- function(nxt, lua_fn, js_fn) {
+    stamp("R")
+    out <- lua_fn(nxt, js_fn)
+    paste0("[", out, "]")
+  }
+}
+
+py {
+  def py_layer(nxt, r_fn, lua_fn, js_fn):
+      stamp("python")
+      return "(" + r_fn(nxt, lua_fn, js_fn) + ")"
+}
+
+print("going down:")
+stamp("krasl")
+let answer = py_layer(krasl_core, r_layer, lua_layer, jsLayer)
+print("coming back up:", answer)
+print("the call visited", len(journey), "layers:", " → ".join(journey))
+
+# Recursion across a boundary: Krasl's fib asks Lua for each step, and Lua asks Krasl back.
+var memo = {}
+var crossings = 0
+fn fib(n) {
+  if n < 2 { return n }
+  if n in memo { return memo[n] }
+  crossings += 1
+  let v = lua_fib_step(n)
+  memo[n] = v
+  v
+}
+lua> function lua_fib_step(n) return fib(n - 1) + fib(n - 2) end
+print("fib(70) = {fib(70):,} after {crossings} round trips between Krasl and Lua")

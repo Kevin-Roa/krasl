@@ -1,0 +1,97 @@
+# Mazes: Lua carves one, Krasl solves it with breadth-first search, Python checks the answer with A*.
+#
+#   krasl examples/maze.krasl [width] [height] [seed]
+
+let W = int(args[0] ?? 23)
+let H = int(args[1] ?? 11)
+let SEED = int(args[2] ?? 42)
+
+# recursive backtracker on a (2W+1) x (2H+1) grid of walls ("#") and floor (" ")
+fn carve(w, h, seed) lua {
+  math.randomseed(seed)
+  local gw, gh = 2 * w + 1, 2 * h + 1
+  local g = {}
+  for y = 1, gh do g[y] = {} for x = 1, gw do g[y][x] = "#" end end
+  local stack = {{2, 2}}
+  g[2][2] = " "
+  while #stack > 0 do
+    local cx, cy = stack[#stack][1], stack[#stack][2]
+    local dirs = {{2, 0}, {-2, 0}, {0, 2}, {0, -2}}
+    for i = #dirs, 2, -1 do local j = math.random(i); dirs[i], dirs[j] = dirs[j], dirs[i] end
+    local moved = false
+    for _, d in ipairs(dirs) do
+      local nx, ny = cx + d[1], cy + d[2]
+      if nx > 1 and ny > 1 and nx < gw and ny < gh and g[ny][nx] == "#" then
+        g[cy + d[2] / 2][cx + d[1] / 2] = " "
+        g[ny][nx] = " "
+        stack[#stack + 1] = {nx, ny}
+        moved = true
+        break
+      end
+    end
+    if not moved then stack[#stack] = nil end
+  end
+  local rows = {}
+  for y = 1, gh do rows[y] = table.concat(g[y]) end
+  return rows
+}
+
+fn bfs(grid, start, goal) {
+  let prev = {}
+  let key = (p) => "{p[0]},{p[1]}"
+  var queue = [start]
+  prev[key(start)] = nil
+  var seen = {[key(start)]: true}
+  while len(queue) > 0 {
+    let [x, y] = queue.shift()
+    if x == goal[0] and y == goal[1] { break }
+    for [dx, dy] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+      let n = [x + dx, y + dy]
+      if grid[n[1]][n[0]] == " " and not seen[key(n)] {
+        seen[key(n)] = true
+        prev[key(n)] = [x, y]
+        queue.push(n)
+      }
+    }
+  }
+  # walk back from the goal
+  var path = []
+  var p = goal
+  while p != nil { path.push(p); p = prev[key(p)] }
+  path.reverse()
+}
+
+py {
+  import heapq
+
+  def astar_length(grid, start, goal):
+      start, goal = tuple(start), tuple(goal)
+      h = lambda p: abs(p[0] - goal[0]) + abs(p[1] - goal[1])
+      frontier, best = [(h(start), 0, start)], {start: 0}
+      while frontier:
+          _, g, (x, y) = heapq.heappop(frontier)
+          if (x, y) == goal:
+              return g + 1
+          for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+              n = (x + dx, y + dy)
+              if grid[n[1]][n[0]] == " " and g + 1 < best.get(n, 1 << 30):
+                  best[n] = g + 1
+                  heapq.heappush(frontier, (g + 1 + h(n), g + 1, n))
+      return None
+}
+
+let grid = carve(W, H, SEED)
+let start = [1, 1]
+let goal = [2 * W - 1, 2 * H - 1]
+let path = bfs(grid, start, goal)
+let on_path = set(path.map(p => "{p[0]},{p[1]}"))
+
+for y, row in grid {
+  print("".join([
+    if "{x},{y}" in on_path { (x == start[0] and y == start[1]) ? "S" : (x == goal[0] and y == goal[1]) ? "G" : "·" }
+    elif c == "#" { "█" } else { " " }
+    for x, c in row
+  ]))
+}
+let check = astar_length(grid, start, goal)
+print("BFS path: {len(path)} cells; Python's A* agrees: {check == len(path)}")

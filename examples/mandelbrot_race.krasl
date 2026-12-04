@@ -1,0 +1,98 @@
+# The Mandelbrot race: the same fractal computed three ways, timed, and checked for agreement.
+#   Krasl  plain loops (compiled to JavaScript, so this is V8 doing the work)
+#   Lua    plain loops in Lua 5.4 (WebAssembly)
+#   NumPy  vectorised: the whole grid iterates at once
+#
+#   krasl examples/mandelbrot_race.krasl
+
+let W = 72
+let H = 28
+let MAX = 60
+let PALETTE = " .:-=+*#%@"
+
+fn krasl_mandel(w, h, max_iter) {
+  let rows = []
+  for j in 0..h {
+    let row = []
+    let ci = (j / (h - 1)) * 2.4 - 1.2
+    for i in 0..w {
+      let cr = (i / (w - 1)) * 3.5 - 2.5
+      var zr = 0.0
+      var zi = 0.0
+      var n = 0
+      while n < max_iter and zr * zr + zi * zi <= 4 {
+        let t = zr * zr - zi * zi + cr
+        zi = 2 * zr * zi + ci
+        zr = t
+        n += 1
+      }
+      row.push(n)
+    }
+    rows.push(row)
+  }
+  rows
+}
+
+fn lua_mandel(w, h, max_iter) lua {
+  local rows = {}
+  for j = 0, h - 1 do
+    local row, ci = {}, (j / (h - 1)) * 2.4 - 1.2
+    for i = 0, w - 1 do
+      local cr = (i / (w - 1)) * 3.5 - 2.5
+      local zr, zi, n = 0.0, 0.0, 0
+      while n < max_iter and zr * zr + zi * zi <= 4 do
+        zr, zi = zr * zr - zi * zi + cr, 2 * zr * zi + ci
+        n = n + 1
+      end
+      row[i + 1] = n
+    end
+    rows[j + 1] = row
+  end
+  return rows
+}
+
+py {
+  import numpy as np
+
+  def numpy_mandel(w, h, max_iter):
+      w, h, max_iter = int(w), int(h), int(max_iter)
+      cr = np.linspace(-2.5, 1.0, w)[None, :]
+      ci = np.linspace(-1.2, 1.2, h)[:, None]
+      c = cr + 1j * ci
+      z = np.zeros_like(c)
+      n = np.zeros(c.shape, dtype=np.int64)
+      for _ in range(max_iter):
+          live = np.abs(z) <= 2
+          if not live.any():
+              break
+          z[live] = z[live] ** 2 + c[live]
+          n[live] += 1
+      return n.tolist()
+}
+
+fn race(name, f) {
+  let t0 = now()
+  let grid = f(W, H, MAX)
+  let ms = now() - t0
+  {name, grid, ms}
+}
+
+fn now() js { return performance.now() }
+
+let results = [
+  race("Krasl", krasl_mandel),
+  race("Lua", lua_mandel),
+  race("NumPy", numpy_mandel),
+]
+
+# draw the winner's picture
+let pic = results[0].grid
+for row in pic {
+  print("".join([PALETTE[int(n / MAX * (len(PALETTE) - 1))] for n in row]))
+}
+
+print()
+for r in sorted(results, key=r => r.ms) {
+  let same = r.grid == results[0].grid
+  print("{r.name:<6} {r.ms:>8.1f} ms   {same ? 'identical' : 'differs'}")
+}

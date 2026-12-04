@@ -1,0 +1,74 @@
+# Server-side React, written in Krasl: Python crunches the numbers, R fits a trend,
+# JSX lays out the page, and react-dom/server renders it to an HTML file.
+#
+#   krasl examples/jsx_ssr.krasl   → writes examples/report.html
+
+use js "react-dom/server" {renderToStaticMarkup}
+use js "node:fs" as fs
+
+let sales = {
+  "Mon": 120, "Tue": 135, "Wed": 128, "Thu": 160, "Fri": 190, "Sat": 240, "Sun": 210,
+}
+let days = keys(sales)
+let values = values(sales)
+
+py {
+  import statistics
+  stats = {
+      "total": sum(values),
+      "mean": statistics.mean(values),
+      "stdev": statistics.stdev(values),
+      "best": days[values.index(max(values))],
+  }
+}
+
+fn slope(ys) r { unname(coef(lm(ys ~ seq_along(ys)))[2]) }
+let trend = slope(values)
+
+fn Bar({day, value, max_value}) {
+  let pct = value / max_value * 100
+  jsx {
+    <div className="row">
+      <span className="day">{day}</span>
+      <span className="bar" style={{ width: pct + "%" }} />
+      <span className="val">{value}</span>
+    </div>
+  }
+}
+
+fn Report() {
+  let top = max(values)
+  let rows = [jsx`<Bar key={d} day={d} value={sales[d]} max_value={top} />` for d in days]
+  jsx {
+    <html>
+      <head>
+        <meta charSet="utf-8" />
+        <title>Weekly sales</title>
+        <style>{`
+          body { font: 15px/1.5 system-ui, sans-serif; margin: 40px; color: #1c1917; }
+          .row { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+          .day { width: 40px; } .val { width: 40px; text-align: right; color: #78716c; }
+          .bar { height: 14px; background: #ea580c; border-radius: 3px; }
+          .stats { display: flex; gap: 28px; margin-top: 20px; }
+          .stats b { display: block; font-size: 22px; }
+        `}</style>
+      </head>
+      <body>
+        <h1>Weekly sales</h1>
+        {rows}
+        <div className="stats">
+          <div><b>{stats.total}</b>total (Python)</div>
+          <div><b>{stats.mean.toFixed(1)}</b>mean (Python)</div>
+          <div><b>{stats.best}</b>best day (Python)</div>
+          <div><b>{trend > 0 ? "+" : ""}{trend.toFixed(1)}/day</b>trend (R)</div>
+        </div>
+      </body>
+    </html>
+  }
+}
+
+let html = "<!doctype html>" + renderToStaticMarkup(jsx`<Report />`)
+let out = "report.html"
+fs.writeFileSync(out, html)
+print("wrote {out} ({len(html):,} bytes)")
+print("best day: {stats.best}, trend {trend:+.1f} sales/day, σ = {stats.stdev:.1f}")

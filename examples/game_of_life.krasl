@@ -1,0 +1,89 @@
+# Conway's Game of Life, three ways at once:
+#   Lua    steps the board (tight loops on plain tables)
+#   Krasl  draws it with Unicode half-blocks (two cells per character)
+#   R      summarises the population curve when the run is over
+#
+#   krasl examples/game_of_life.krasl
+
+let W = 48
+let H = 24
+
+lua {
+  -- the board lives in Lua the whole time; Krasl only asks for snapshots
+  local board, w, h = {}, 0, 0
+
+  function seed(width, height, pattern)
+    w, h = width, height
+    for y = 1, h do board[y] = {} for x = 1, w do board[y][x] = 0 end end
+    for _, p in ipairs(pattern) do board[p[2] + 1][p[1] + 1] = 1 end
+  end
+
+  function step()
+    local nxt, alive = {}, 0
+    for y = 1, h do
+      nxt[y] = {}
+      for x = 1, w do
+        local n = 0
+        for dy = -1, 1 do for dx = -1, 1 do
+          if dx ~= 0 or dy ~= 0 then
+            local yy, xx = (y + dy - 1) % h + 1, (x + dx - 1) % w + 1   -- wrap around (a torus)
+            n = n + board[yy][xx]
+          end
+        end end
+        local c = board[y][x]
+        local v = (n == 3 or (c == 1 and n == 2)) and 1 or 0
+        nxt[y][x] = v
+        alive = alive + v
+      end
+    end
+    board = nxt
+    return alive
+  end
+
+  function snapshot() return board end
+}
+
+# an R-pentomino, a blinker and two gliders on a collision course
+let pattern = [
+  [20, 10], [21, 10], [19, 11], [20, 11], [20, 12],      # R-pentomino
+  [2, 1], [3, 2], [1, 3], [2, 3], [3, 3],                # glider
+  [40, 18], [41, 18], [42, 18],                          # blinker
+  [6, 15], [7, 16], [5, 17], [6, 17], [7, 17],           # another glider
+]
+seed(W, H, pattern)
+
+fn render(board) {
+  # two rows per text line: ▀ top only, ▄ bottom only, █ both
+  let lines = []
+  for y in (0..H).step(2) {
+    let top = board[y]
+    let bot = board[y + 1]
+    lines.push("".join([" ▀▄█"[top[x] + 2 * bot[x]] for x in 0..W]))
+  }
+  "┌" + "─" * W + "┐\n│" + "│\n│".join(lines) + "│\n└" + "─" * W + "┘"
+}
+
+let population = []
+for gen in 0..=120 {
+  let alive = step()
+  population.push(alive)
+  if gen % 40 == 0 {
+    print("generation {gen:>3}   alive {alive}")
+    print(render(snapshot()))
+  }
+}
+
+r {
+  pop <- unlist(population)
+  peak <- which.max(pop)
+  trend <- coef(lm(pop ~ seq_along(pop)))[[2]]
+  summary_line <- sprintf("mean %.1f, sd %.1f, peak %d at generation %d, trend %+.2f cells/gen",
+                          mean(pop), sd(pop), max(pop), peak - 1, trend)
+}
+print("R says:", summary_line)
+
+# a sparkline of the whole run, computed in Krasl
+let bars = "▁▂▃▄▅▆▇█"
+let lo = min(population)
+let hi = max(population)
+print("".join([bars[int((p - lo) / (hi - lo + 1e-9) * 7.999)] for p in population[::2]]))

@@ -1,0 +1,77 @@
+# Markov haiku: Python learns word transitions, Lua counts syllables, Krasl writes the poems.
+#
+#   krasl examples/markov_haiku.krasl [seed]
+
+let corpus = """
+  the old pond is still and a frog leaps into the water with a sound
+  the autumn moon rises over the quiet mountain and the river sings
+  a cold wind moves the cherry blossoms over the silent temple roof
+  the morning light falls on the river and the heron waits alone
+  winter rain falls on the empty road and the lantern glows softly
+  the mountain path is lost in mist and the pine trees whisper
+  over the water the swallow turns and the evening bell is ringing
+  a lonely crow sits on the bare branch in the autumn evening
+  the summer grass is all that remains of the dreams of warriors
+  the light of the moon falls on the snow and the night is long
+  the river carries the falling leaves past the sleeping village
+  a quiet heron stands in the shallow water of the morning river
+"""
+
+py {
+  import random
+  from collections import defaultdict
+
+  chain = defaultdict(list)
+  words = corpus.split()
+  for a, b in zip(words, words[1:]):
+      chain[a].append(b)
+  starts = [w for w in set(words) if w not in ("the", "a", "and", "of", "is", "in", "on")]
+
+  def walk(seed, n):
+      rng = random.Random(int(seed))
+      w = rng.choice(sorted(starts))
+      out = [w]
+      for _ in range(int(n) - 1):
+          nxt = chain.get(w) or sorted(starts)
+          w = rng.choice(nxt)
+          out.append(w)
+      return out
+}
+
+# English syllables are messy; this Lua heuristic counts vowel groups and fixes the usual suspects
+fn syllables(word) lua {
+  local w = word:lower():gsub("[^a-z]", "")
+  if #w <= 3 then return 1 end
+  w = w:gsub("e$", ""):gsub("es$", ""):gsub("ed$", "")
+  local n = 0
+  for _ in w:gmatch("[aeiouy]+") do n = n + 1 end
+  return math.max(n, 1)
+}
+
+let STOP = ["the", "a", "and", "of", "is", "in", "on", "over", "into", "with", "past", "that", "all", "at"]
+
+# walk the chain until a line lands on exactly `target` syllables and doesn't trail off on "the"
+fn line_of(target, seed) {
+  for attempt in 0..2000 {
+    var out = []
+    var count = 0
+    for w in walk(seed * 7919 + attempt, 12) {
+      count += syllables(w)
+      out.push(w)
+      if count >= target { break }
+    }
+    if count == target and out[-1] not in STOP { return " ".join(out) }
+  }
+  "(the muse is silent)"
+}
+
+fn haiku(seed) => [line_of(5, seed), line_of(7, seed + 1), line_of(5, seed + 2)]
+
+let seed = int(args[0] ?? 7)
+for k in 0..3 {
+  let poem = haiku(seed + k * 101)
+  let width = max(poem.map(l => len(l)))
+  print("  ╭" + "─" * (width + 2) + "╮")
+  for line in poem { print("  │ " + line.ljust(width) + " │") }
+  print("  ╰" + "─" * (width + 2) + "╯")
+}

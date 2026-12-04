@@ -1,0 +1,180 @@
+# A tiny Lisp, written in Krasl, whose standard library is... every other language.
+#   (py:math.factorial 20)   calls Python
+#   (r:sd (list 1 2 3))      calls R
+#   (lua:string.rep "ab" 3)  calls Lua
+#   (js:Math.hypot 3 4)      calls JavaScript
+#
+#   krasl examples/polyglot_lisp.krasl
+
+class Sym {
+  init(self.name) {}
+  __eq__(o) => o is Sym and o.name == self.name
+}
+
+class Env {
+  init(self.vars, self.outer = nil) {}
+  find(name) {
+    if name in self.vars { return self }
+    if self.outer == nil { throw "unbound symbol: {name}" }
+    self.outer.find(name)
+  }
+  get(name) => self.find(name).vars[name]
+  set(name, value) { self.vars[name] = value }
+}
+
+class Lambda {
+  init(self.params, self.body, self.env) {}
+}
+
+# ---------------------------------------------------------------- reader
+fn tokenize(src) js { return src.match(/"[^"]*"|[()']|[^\s()']+/g) ?? [] }
+
+fn atom(t) {
+  if t.startswith("\"") { return t[1:-1] }
+  let n = Number(t)
+  if t != "" and not isNaN(n) { return n }
+  if t == "#t" { return true }
+  if t == "#f" { return false }
+  Sym(t)
+}
+
+fn read_all(src) {
+  let tokens = tokenize(src)
+  var pos = 0
+  fn read() {
+    let t = tokens[pos]
+    pos += 1
+    match t {
+      "(" => do {
+        let xs = []
+        while tokens[pos] != ")" { xs.push(read()) }
+        pos += 1
+        xs
+      }
+      "'" => [Sym("quote"), read()]
+      _ => atom(t)
+    }
+  }
+  let forms = []
+  while pos < len(tokens) { forms.push(read()) }
+  forms
+}
+
+# ---------------------------------------------------------------- foreign symbol resolution
+py> import math, statistics, random
+py> def py_resolve(name): return eval(name)
+r> r_resolve <- function(name) get(name)
+lua {
+  function lua_resolve(name)
+    local v = _G
+    for part in name:gmatch("[^.]+") do v = v[part] end
+    return v
+  end
+}
+fn js_resolve(name) js { return name.split(".").reduce((o, k) => o[k], globalThis) }
+
+let RESOLVERS = {py: py_resolve, r: r_resolve, lua: lua_resolve, js: js_resolve}
+
+fn resolve_foreign(name) {
+  let i = name.indexOf(":")
+  if i <= 0 { return nil }
+  let lang = name[:i]
+  if lang not in RESOLVERS { return nil }
+  RESOLVERS[lang](name[i + 1:])
+}
+
+# ---------------------------------------------------------------- evaluator
+fn evaluate(x, env) {
+  if x is Sym {
+    let f = resolve_foreign(x.name)
+    return f != nil ? f : env.get(x.name)
+  }
+  if not (x is list) { return x }
+  if len(x) == 0 { return x }
+  let head = x[0]
+  let op = head is Sym ? head.name : nil
+  match op {
+    "quote" => x[1]
+    "if" => evaluate(evaluate(x[1], env) != false ? x[2] : x[3], env)
+    "define" => do {
+      if x[1] is list {   # (define (f args...) body)
+        env.set(x[1][0].name, Lambda(x[1][1:].map(p => p.name), x[2], env))
+      } else {
+        env.set(x[1].name, evaluate(x[2], env))
+      }
+      nil
+    }
+    "lambda" => Lambda(x[1].map(p => p.name), x[2], env)
+    "let" => do {
+      let inner = Env({}, env)
+      for pair in x[1] { inner.set(pair[0].name, evaluate(pair[1], env)) }
+      evaluate(x[2], inner)
+    }
+    "begin" => do {
+      var v = nil
+      for form in x[1:] { v = evaluate(form, env) }
+      v
+    }
+    _ => apply(evaluate(head, env), x[1:].map(a => evaluate(a, env)))
+  }
+}
+
+fn apply(f, args) {
+  if f is Lambda {
+    let scope = Env({}, f.env)
+    for i, p in f.params { scope.set(p, args[i]) }
+    return evaluate(f.body, scope)
+  }
+  f(...args)
+}
+
+fn show(v) {
+  if v is list { return "(" + " ".join(v.map(show)) + ")" }
+  if v is Sym { return v.name }
+  if v is Lambda { return "#<lambda ({' '.join(v.params)})>" }
+  if v == true { return "#t" }
+  if v == false { return "#f" }
+  if v is str { return "\"{v}\"" }
+  str(v)
+}
+
+# ---------------------------------------------------------------- the standard library
+let fold = (f, init) => (...xs) => xs.reduce(f, init)
+let globals = Env({
+  "+": fold((a, b) => a + b, 0),
+  "*": fold((a, b) => a * b, 1),
+  "-": (a, ...rest) => len(rest) == 0 ? -a : rest.reduce((x, y) => x - y, a),
+  "/": (a, b) => a / b,
+  "<": (a, b) => a < b, ">": (a, b) => a > b, "=": (a, b) => a == b,
+  "list": (...xs) => xs,
+  "car": xs => xs[0], "cdr": xs => xs[1:], "cons": (x, xs) => [x, ...xs],
+  "null?": xs => len(xs) == 0,
+  "range": (a, b) => list(a..b),
+}, nil)
+
+let program = """
+  (define (fact n) (if (< n 2) 1 (* n (fact (- n 1)))))
+  (fact 20)
+  (py:math.factorial 20)
+  (define (map f xs) (if (null? xs) (list) (cons (f (car xs)) (map f (cdr xs)))))
+  (map (lambda (x) (* x x)) (range 1 8))
+  (r:sd (list 2 4 4 4 5 5 7 9))
+  (lua:string.rep "na" 8)
+  (js:Math.hypot 3 4)
+  (py:statistics.median (map (lambda (x) (* x 3)) (list 5 1 4 2 3)))
+  (let ((xs (range 1 11))) (r:sum (map (lambda (x) (* x x)) xs)))
+  (py:sorted (list "pear" "fig" "apple"))
+  (r:paste "R" "sees" (lua:string.upper "lua") "and" (py:str.title "python"))
+  (js:JSON.stringify (map (lambda (x) (* x x)) (list 1 2 3)))
+  '(code is data)
+  map
+"""
+
+for form in read_all(program) {
+  try {
+    let v = evaluate(form, globals)
+    if v != nil { print(show(form).ljust(58), "=>", show(v)) }
+  } catch e {
+    print(show(form).ljust(58), "!!", e.message ?? e)
+  }
+}
