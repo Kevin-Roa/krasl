@@ -1,49 +1,14 @@
 # Example gallery: every program in /examples, with the output it printed when this site was built.
 use "../components/CodeBlock" {CodeBlock, LangPill}
 use "../lib/share" {playground_link}
+use "../lib/examples" {EXAMPLES as BASE}
 use js "virtual:krasl-example-outputs" as OUTPUTS
+use js "virtual:krasl-example-outputs" {images as IMAGES}
 
-let SOURCES = js { import.meta.glob("../../../../examples/*.krasl", { query: "?raw", import: "default", eager: true }) }
+# the programs themselves (and whether each can run in the browser) come from lib/examples
+let EXAMPLES: list[ExampleWithOutput] = BASE.map(e => {...e, output: OUTPUTS[e.file], images: IMAGES[e.file] ?? []})
 
-let ORDER = ["hello", "polyglot_lisp", "mandelbrot_race", "game_of_life", "markov_haiku", "dice_lab", "maze",
-  "callback_inception", "jsx_ssr", "data_pipeline", "web_scrape_like"]
-
-fn languages_in(src) {
-  let found = ["krasl"]
-  for [lang, pattern] in [["py", "py"], ["r", "r"], ["lua", "lua"], ["js", "js"], ["ts", "ts"], ["jsx", "jsx|tsx"]] {
-    let re = RegExp("(^|[^\\w.])(" + pattern + ")(>\\s|\\s*\{|`)|\\buse (" + pattern + ")\\b|\\)\\s*(" + pattern + ")\\s*\{", "m")
-    if re.test(src) { found.push(lang) }
-  }
-  found
-}
-
-# the leading comment block of a file is its description
-fn describe(src) {
-  let lines = []
-  for line in src.split("\n") {
-    if not line.startswith("#") { break }
-    lines.push(line.replace(RegExp(`^#\s?`), ""))
-  }
-  let text = "\n".join(lines).trim()
-  let usage = RegExp(`\n?\s*krasl examples/\S+.*$`, "m")
-  let clean = text.replace(usage, "").trim()
-  {summary: clean.split("\n")[0], body: clean}
-}
-
-let EXAMPLES = do {
-  let all = []
-  for path, src in SOURCES {
-    let file = path.split("/")[-1]
-    let name = file.replace(".krasl", "")
-    let d = describe(src)
-    all.push({name, file, src, summary: d.summary, body: d.body, langs: languages_in(src),
-      output: OUTPUTS[file], browser: not src.includes("\"node:")})
-  }
-  let rank = (e) => { let i = ORDER.indexOf(e.name); i < 0 ? 99 : i }
-  sorted(all, key=rank)
-}
-
-fn Gallery() {
+fn Gallery() -> Element {
   let cards = EXAMPLES.map((e) => jsx`
     <a key={e.name} className="card" href={"#/examples/" + e.name}>
       <h3>{e.file}</h3>
@@ -59,27 +24,45 @@ fn Gallery() {
   }
 }
 
-fn Example({ex}) {
+# charts an example wrote at build time; shown through <img> (separate asset files), so any markup in them stays inert
+fn Charts({images}: ChartsProps) -> Element? {
+  if not images.length { return nil }
+  let caption = (name) => name.replace(RegExp(`\.svg$`), "").replace(RegExp(`^\d+[-_]`), "").replaceAll("-", " ").replaceAll("_", " ")
+  jsx {
+    <div style={{ display: "grid", gap: 12, marginTop: 16 }}>
+      {images.map((img) => <figure key={img.name} style={{ margin: 0, background: "#fff", border: "1px solid var(--line)", borderRadius: 10, padding: 10 }}>
+        <img src={img.url} alt={caption(img.name)} loading="lazy"
+          style={{ display: "block", width: "100%", height: "auto" }} />
+        <figcaption style={{ color: "#57534e", fontSize: 13, marginTop: 6, textAlign: "center" }}>{caption(img.name)}</figcaption>
+      </figure>)}
+    </div>
+  }
+}
+
+fn Example({ex}: ExampleProps) -> Element {
   jsx {
     <div className="example">
       <a className="back" href="#/examples">← All examples</a>
       <div className="example-head">
         <h1>{ex.file}</h1>
-        {ex.browser ? <a className="btn primary" href={playground_link(ex.src)}>Open in playground</a> : null}
+        {ex.runnability.browser
+          ? <a className="btn primary" href={playground_link(ex.src)}>Open in playground</a>
+          : <span className="cli-only" title={"Can't run in the browser playground: " + ex.runnability.reasons.join("; ")}>Command line only · {ex.runnability.reasons[0]}</span>}
       </div>
       <div className="langs" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{ex.langs.map((l) => <LangPill key={l} lang={l} />)}</div>
       <p className="desc">{ex.body}</p>
       <div className="example-grid">
-        <CodeBlock code={ex.src} />
+        <CodeBlock code={ex.src} runnable={ex.runnability.browser} />
         <div className="output">
           {ex.output != null ? <CodeBlock code={ex.output} lang="output" /> : <p className="desc">Run it with <code>krasl examples/{ex.file}</code>.</p>}
+          <Charts images={ex.images} />
         </div>
       </div>
     </div>
   }
 }
 
-export fn Examples({route}) {
+export fn Examples({route}: RouteProps) -> Element {
   let name = route.parts[1]
   let ex = name ? EXAMPLES.find(e => e.name == name) : nil
   ex != nil ? jsx`<Example ex={ex} />` : jsx`<Gallery />`

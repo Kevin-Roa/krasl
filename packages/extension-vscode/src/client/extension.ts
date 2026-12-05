@@ -10,7 +10,9 @@ import * as vscode from 'vscode';
 import {
   LanguageClient, TransportKind, type LanguageClientOptions, type ServerOptions, type Middleware,
 } from 'vscode-languageclient/node';
-import { EmbeddedDocumentRequest, type EmbeddedDocument, type EmbeddedDocumentParams } from '../shared/protocol';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { EmbeddedDocumentRequest, type EmbeddedDocument, type EmbeddedDocumentParams, FileInfoRequest, type FileInfo } from '../shared/protocol';
 
 const SCHEME = 'krasl-embedded';
 let client: LanguageClient | undefined;
@@ -191,22 +193,97 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     debug: { module: serverModule, transport: TransportKind.ipc, options: { execArgv: ['--nolazy', '--inspect=6009'] } },
   };
   const config = vscode.workspace.getConfiguration('krasl');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/*.{krasl,kr}');
+  context.subscriptions.push(watcher);
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ language: 'krasl', scheme: 'file' }, { language: 'krasl', scheme: 'untitled' }],
-    synchronize: { configurationSection: 'krasl' },
+    synchronize: { configurationSection: 'krasl', fileEvents: watcher },
     initializationOptions: {
       diagnostics: config.get('diagnostics'),
       completion: config.get('completion'),
+      typeCheck: config.get('typeCheck'),
+      inlayHints: config.get('inlayHints'),
+      format: config.get('format'),
+      codeLens: config.get('codeLens'),
     },
     outputChannelName: 'Krasl Language Server',
     middleware,
   };
 
   client = new LanguageClient('krasl', 'Krasl Language Server', serverOptions, clientOptions);
-  context.subscriptions.push(vscode.commands.registerCommand('krasl.restartServer', async () => {
-    if (client) await client.restart();
-  }));
+  context.subscriptions.push(
+    vscode.commands.registerCommand('krasl.restartServer', async () => { if (client) await client.restart(); }),
+    vscode.commands.registerCommand('krasl.runFile', (arg?: string | vscode.Uri) => runFile(arg)),
+  );
+  setupStatus(context);
   await client.start();
+}
+
+// ------------------------------------------------------------------ run file
+
+/** The Krasl CLI to use for a file: the `krasl.run.command` setting, a local install, or npx. */
+function kraslCommand(file: vscode.Uri): string {
+  const configured = vscode.workspace.getConfiguration('krasl', file).get<string>('run.command', '').trim();
+  if (configured) return configured;
+  const win = process.platform === 'win32';
+  let dir = path.dirname(file.fsPath);
+  for (;;) {
+    const bin = path.join(dir, 'node_modules', '.bin', win ? 'krasl.cmd' : 'krasl');
+    if (fs.existsSync(bin)) return quoteForShell(bin);
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return 'npx --yes --package @krasl/krasl krasl';
+}
+
+function quoteForShell(p: string): string {
+  if (!/\s/.test(p)) return p;
+  const powershell = /pwsh|powershell/i.test(vscode.env.shell);
+  return powershell ? `& "${p}"` : `"${p}"`;
+}
+
+async function runFile(arg?: string | vscode.Uri): Promise<void> {
+  const uri = typeof arg === 'string' ? vscode.Uri.parse(arg) : arg ?? vscode.window.activeTextEditor?.document.uri;
+  if (!uri || uri.scheme !== 'file') {
+    void vscode.window.showWarningMessage('Krasl: save the file to disk before running it.');
+    return;
+  }
+  const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
+  if (doc?.isDirty) await doc.save();
+  let terminal = vscode.window.terminals.find((t) => t.name === 'Krasl');
+  if (!terminal || terminal.exitStatus) terminal = vscode.window.createTerminal({ name: 'Krasl', cwd: path.dirname(uri.fsPath) });
+  terminal.show(true);
+  terminal.sendText(`${kraslCommand(uri)} run "${uri.fsPath}"`);
+}
+
+// ------------------------------------------------------------------ language status
+
+function setupStatus(context: vscode.ExtensionContext): void {
+  const item = vscode.languages.createLanguageStatusItem('krasl.status', { language: 'krasl' });
+  item.name = 'Krasl';
+  item.text = 'Krasl';
+  item.command = { title: 'Run File', command: 'krasl.runFile' };
+  context.subscriptions.push(item);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const update = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!client || !ed || ed.document.languageId !== 'krasl') return;
+      try {
+        const info = await client.sendRequest<FileInfo | null>(FileInfoRequest, { textDocument: { uri: client.code2ProtocolConverter.asUri(ed.document.uri) } });
+        if (!info) return;
+        item.text = info.languages.length ? `Krasl + ${info.languages.join(', ')}` : 'Krasl';
+        item.detail = `${info.declarations} declarations${info.workspaceFiles ? ` · ${info.workspaceFiles} .krasl files indexed` : ''}`;
+      } catch { /* server not ready */ }
+    }, 300);
+  };
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(update),
+    vscode.workspace.onDidChangeTextDocument((e) => { if (e.document === vscode.window.activeTextEditor?.document) update(); }),
+  );
+  update();
 }
 
 export async function deactivate(): Promise<void> {

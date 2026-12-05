@@ -1,0 +1,156 @@
+# Site search: docs sections, examples and playground programs, indexed in the browser the first time
+# search opens (from the markdown and sources the site already bundles; nothing is fetched).
+#
+# Every query term must match (AND). A term matches at the start of a word (prefix matching) or,
+# worth less, anywhere inside one. Matches in titles outrank matches in the page name, which outrank
+# body text; whole-word title hits and short titles rank highest.
+use js "marked" {lexer}
+use "./markdown" {slugify}
+use "./docs_pages" {PAGES}
+use "./examples" {EXAMPLES}
+use "./playground_examples" {EXAMPLES as PLAYGROUND}
+
+# ------------------------------------------------------------------------------ building the index
+
+# markdown source -> readable text (keeps link text and code, drops the markup)
+fn plain(md: str) -> str {
+  md.replace(RegExp(`!?\[([^\]]*)\]\([^)]*\)`, "g"), "$1")
+    .replace(RegExp(`<[^>]+>`, "g"), " ")
+    .replace(RegExp(`^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+`, "gm"), "")
+    .replace(RegExp(`^\s*\|?[\s:|-]+\|[\s:|-]*$`, "gm"), " ")
+    .replace(RegExp(`(^|[ \t])\|(?=[ \t]|$)`, "gm"), "$1")
+    .replace(RegExp("\\\\([|*_`\\\\])", "g"), "$1")
+    .replace(RegExp("\\*\\*|`", "g"), "")
+    .replace(RegExp(`[ \t]+`, "g"), " ")
+    .replace(RegExp(`\n{2,}`, "g"), "\n")
+    .trim()
+}
+
+# split a page into sections at its ## and ### (and deeper) headings, with the same anchor ids the page uses
+export fn doc_sections(page: DocPage) -> list[DocSection] {
+  let sections: list[DocSection] = [{page, id: "", heading: page.title, depth: 1, text: ""}]
+  let parts: list[list[str]] = [[]]
+  let tokens: list[MarkdownToken] = lexer(page.source)
+  for tok in tokens {
+    if tok.type == "heading" and tok.depth > 1 {
+      sections.push({page, id: slugify(tok.text), heading: plain(tok.text), depth: tok.depth, text: ""})
+      parts.push([])
+    } elif tok.type == "code" {
+      parts[-1].push(tok.text)
+    } elif tok.type != "heading" and tok.type != "space" {
+      parts[-1].push(plain(tok.raw))
+    }
+  }
+  for i, s in sections { s.text = "\n".join(parts[i]) }
+  sections
+}
+
+fn record(kind: SearchKind, title: str, crumb: str, text: str, href: str) -> SearchRecord {
+  {kind, title, crumb, text, href, title_lc: title.lower(), crumb_lc: crumb.lower(), text_lc: text.lower()}
+}
+
+fn build_index() -> list[SearchRecord] {
+  let records: list[SearchRecord] = []
+  for page in PAGES {
+    var parent = page.title
+    for s in doc_sections(page) {
+      if s.depth == 2 { parent = s.heading }
+      let crumb = s.depth <= 2 ? page.title : "{page.title} › {parent}"
+      let href = s.id == "" ? "#/docs/{page.slug}" : "#/docs/{page.slug}/{s.id}"
+      if s.id != "" or s.text != "" { records.push(record("doc", s.heading, s.depth == 1 ? page.group : crumb, s.text, href)) }
+    }
+  }
+  for e in EXAMPLES {
+    records.push(record("example", e.file, "Examples", e.src, "#/examples/{e.name}"))
+  }
+  for p in PLAYGROUND {
+    records.push(record("playground", p.name, "Playground", p.code, "#/playground?example=" + encodeURIComponent(p.name)))
+  }
+  records
+}
+
+var index: list[SearchRecord]? = nil
+
+# built on first use, then reused
+export fn search_index() -> list[SearchRecord] {
+  if index == nil { index = build_index() }
+  index
+}
+
+# ------------------------------------------------------------------------------ querying
+
+fn escape_re(s: str) -> str => s.replace(RegExp(`[.*+?^${}()|[\]\\]`, "g"), "\\$&")
+
+export fn terms_of(query: str) -> list[str] {
+  let seen = set()
+  query.lower().split(RegExp(`\s+`)).filter(t => t != "" and not seen.has(t) and seen.add(t))
+}
+
+# how well one term matches one field: whole word > word prefix > inside a word > absent (0)
+fn field_score(text: str, term: str) -> int {
+  let at = text.indexOf(term)
+  if at < 0 { return 0 }
+  let word_start = RegExp(`(^|[^a-z0-9_])` + escape_re(term))
+  let m = word_start.exec(text)
+  if m == nil { return 1 }
+  let end = m.index + len(m[0])
+  let whole = end >= len(text) or not RegExp(`[a-z0-9_]`).test(text[end])
+  whole ? 4 : 3
+}
+
+fn score(r: SearchRecord, terms: list[str]) -> num {
+  var total = 0
+  for t in terms {
+    let title = field_score(r.title_lc, t)
+    let crumb = field_score(r.crumb_lc, t)
+    let text = field_score(r.text_lc, t)
+    if title == 0 and crumb == 0 and text == 0 { return 0 }
+    total += title * 30 + crumb * 6 + text * 3
+    if text > 0 { total += min(5, len(r.text_lc.split(t)) - 1) }
+  }
+  if r.title_lc.startswith(terms[0]) { total += 25 }
+  if r.title_lc == " ".join(terms) { total += 60 }
+  total += max(0, 12 - len(r.title) / 4)          # shorter, more specific titles first
+  if r.kind == "doc" { total += 4 }
+  total
+}
+
+# split text into pieces, marking the ones that match a term
+export fn segments(text: str, terms: list[str]) -> list[Segment] {
+  if len(terms) == 0 { return [{text, hit: false}] }
+  let sorted_terms = sorted(terms, key=t => -len(t)).map(escape_re)
+  # split() with a capturing group alternates: text, match, text, match, ...
+  let pieces: list[str] = text.split(RegExp("(" + "|".join(sorted_terms) + ")", "i"))
+  pieces.map((p, i) => ({text: p, hit: i % 2 == 1})).filter(s => s.text != "")
+}
+
+# a window of body text around the first match
+fn snippet(r: SearchRecord, terms: list[str]) -> list[Segment] {
+  let flat = r.text.replace(RegExp(`\s+`, "g"), " ")
+  let lc = flat.lower()
+  var at = -1
+  for t in terms {
+    let i = lc.indexOf(t)
+    if i >= 0 and (at < 0 or i < at) { at = i }
+  }
+  var start = at < 0 ? 0 : max(0, at - 50)
+  if start > 0 {
+    let space = flat.indexOf(" ", start)
+    if space >= 0 and space < at { start = space + 1 }
+  }
+  let end = min(len(flat), start + 170)
+  let piece = (start > 0 ? "…" : "") + flat[start:end] + (end < len(flat) ? "…" : "")
+  segments(piece, terms)
+}
+
+export fn search(query: str, limit: int = 30) -> list[SearchResult] {
+  let terms = terms_of(query)
+  if len(terms) == 0 { return [] }
+  let scored: list[[SearchRecord, num]] = []
+  for r in search_index() {
+    let s = score(r, terms)
+    if s > 0 { scored.push([r, s]) }
+  }
+  let best = sorted(scored, key=p => -p[1]).slice(0, limit)
+  best.map(([r, s]) => ({record: r, score: s, title: segments(r.title, terms), snippet: snippet(r, terms)}))
+}

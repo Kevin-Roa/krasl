@@ -1,16 +1,16 @@
 # Source code <-> URL-safe base64, for playground links
-export fn encode(src) js {
+export fn encode(src: str) -> str js {
   const bytes = new TextEncoder().encode(src)
   let bin = ""
   for (const b of bytes) bin += String.fromCharCode(b)
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
-export fn decode(s) js {
+export fn decode(s: str) -> str? js {
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"))
     return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
   } catch { return null }
 }
 
-export fn playground_link(src) => "#/playground?code=" + encode(src)
+export fn playground_link(src: str) -> str => "#/playground?code=" + encode(src)

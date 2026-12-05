@@ -1,7 +1,7 @@
 # A tiny hash router: #/docs/language/strings -> {parts: ["docs", "language", "strings"], query}
 use js "react" {useState, useEffect}
 
-fn current() {
+fn current() -> Route {
   let h = location.hash.replace(RegExp(`^#/?`), "")
   let q = h.indexOf("?")
   let path = q >= 0 ? h[:q] : h
@@ -9,7 +9,7 @@ fn current() {
   {parts: path.split("/").filter(p => p != "").map(decodeURIComponent), query}
 }
 
-export fn useRoute() {
+export fn useRoute() -> Route {
   let [route, setRoute] = useState(current)
   useEffect(() => {
     let update = () => setRoute(current())
@@ -19,4 +19,4 @@ export fn useRoute() {
   route
 }
 
-export fn go(path) { location.hash = "#/" + path }
+export fn go(path: str) -> nil { location.hash = "#/" + path }

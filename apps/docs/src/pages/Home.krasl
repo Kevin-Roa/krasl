@@ -2,9 +2,8 @@
 use js "react" {useState, useEffect}
 use "../components/CodeBlock" {CodeBlock, LangPill}
 use "../components/Icons" {Layers, Zap, Link, Globe, Box, Code, Play}
-use js "../lib/highlight.krasl?raw" as highlighter_source
 
-let HERO_CODE = '''
+let HERO_CODE: str = '''
 use py numpy as np                       # a whole Python package
 let temps = [21.5, 23.1, 19.8, 25.4, 22.0]
 
@@ -23,9 +22,9 @@ for i, t in temps {
 print("warming {trend(temps):.2f}° per day")
 '''
 
-let SWAPS = ["Python", "R", "Lua", "TypeScript", "JSX", "JavaScript"]
+let SWAPS: list[str] = ["Python", "R", "Lua", "TypeScript", "JSX", "JavaScript"]
 
-let LADDER = [
+let LADDER: list[Rung] = [
   {
     name: "Package or file", short: "use py pandas as pd",
     blurb: "Import whole libraries or source files from any language.",
@@ -85,7 +84,7 @@ print("{n} characters, {js`new Date().getFullYear()`}")
   },
 ]
 
-let FEATURES = [
+let FEATURES: list[[Component, str, str]] = [
   [Layers, "Real runtimes", "CPython, GNU R, Lua 5.4 and V8, so NumPy, pandas, the tidyverse, npm and pure-Lua rocks all behave exactly as usual."],
   [Link, "Shared names", "Blocks read the Krasl variables they mention and hand back what they define. Functions cross every boundary, in both directions."],
   [Zap, "Fast exchange", "Lua and JS run in-process, Python over a synchronous pipe. Big objects stay where they are as references; number arrays move as packed binary."],
@@ -94,14 +93,14 @@ let FEATURES = [
   [Box, "Works with your bundler", "Plugins for Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm, JSX included. Pages only download the languages they use."],
 ]
 
-let PERF = [
+let PERF: list[[str, Lang, num, str]] = [
   ["JavaScript / TypeScript", "js", 0, "inlined, no boundary"],
   ["Lua", "lua", 2.9, "in-process WebAssembly"],
   ["Python", "py", 27, "synchronous OS pipe"],
   ["R", "r", 225, "socket relay"],
 ]
 
-let BUNDLERS = [
+let BUNDLERS: list[[str, str, str]] = [
   ["Vite", "js", '''
 // vite.config.js
 import krasl from '@krasl/plugin-vite'
@@ -135,7 +134,7 @@ export default { input: 'src/main.krasl', plugins: [krasl()] }
 '''],
 ]
 
-fn Swap() {
+fn Swap() -> Element {
   let [i, setI] = useState(0)
   useEffect(() => {
     let t = setInterval(() => setI(k => (k + 1) % len(SWAPS)), 1800)
@@ -144,7 +143,7 @@ fn Swap() {
   jsx { <span className="swap" key={i}>{SWAPS[i]}</span> }
 }
 
-fn Install() {
+fn Install() -> Element {
   let [copied, setCopied] = useState(false)
   let copy = () => {
     navigator.clipboard.writeText("npm install -g @krasl/krasl")
@@ -154,7 +153,7 @@ fn Install() {
   jsx { <div className="install"><span>$ npm install -g @krasl/krasl</span><button onClick={copy}>{copied ? "Copied" : "Copy"}</button></div> }
 }
 
-fn Ladder() {
+fn Ladder() -> Element {
   let [sel, setSel] = useState(2)
   let rungs = LADDER.map((r, i) => jsx`
     <button key={i} className={"rung" + (i === sel ? " active" : "")} onClick={() => setSel(i)} aria-pressed={i === sel}>
@@ -168,7 +167,7 @@ fn Ladder() {
   }
 }
 
-fn Perf() {
+fn Perf() -> Element {
   let cards = PERF.map(([name, lang, us, how]) => {
     # log scale so 0 µs and 225 µs both get a visible, honest-looking bar
     let width = us == 0 ? 2 : 10 + 90 * Math.log10(us + 1) / Math.log10(226)
@@ -184,7 +183,7 @@ fn Perf() {
   jsx { <div className="perf">{cards}</div> }
 }
 
-fn Bundlers() {
+fn Bundlers() -> Element {
   let [sel, setSel] = useState(0)
   let tabs = BUNDLERS.map(([name], i) => jsx`<button key={name} className={i === sel ? "active" : ""} onClick={() => setSel(i)}>{name}</button>`)
   let [label, lang, code] = BUNDLERS[sel]
@@ -196,10 +195,9 @@ fn Bundlers() {
   }
 }
 
-export fn Home() {
+export fn Home() -> Element {
   let features = FEATURES.map(([Icon, title, text]) => jsx`
     <div className="feature" key={title}><div className="ico"><Icon /></div><h3>{title}</h3><p>{text}</p></div>`)
-  let excerpt = highlighter_source.split("\n# components call this")[0]
 
   jsx {
     <div className="home">

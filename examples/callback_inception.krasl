@@ -4,6 +4,8 @@
 #
 #   krasl examples/callback_inception.krasl
 
+# playground: no (Python calls back into R mid-call, which webR in the browser can't do synchronously)
+
 var journey = []
 fn stamp(lang) {
   journey.push(lang)

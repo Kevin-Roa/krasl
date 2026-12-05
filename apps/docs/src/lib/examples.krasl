@@ -1,0 +1,49 @@
+# The programs in /examples (source, description, languages, whether they run in the browser).
+# Shared by the example gallery and the search index; outputs are added by the gallery.
+use "./runnability" {runnability}
+
+let SOURCES: dict[str, str] = js { import.meta.glob("../../../../examples/*.krasl", { query: "?raw", import: "default", eager: true }) }
+
+let ORDER: list[str] = ["hello", "polyglot_lisp", "mandelbrot_race", "game_of_life", "markov_haiku", "dice_lab", "maze",
+  "callback_inception", "jsx_ssr", "polyglot_plots", "data_pipeline", "web_scrape_like"]
+
+let LANG_PATTERNS: list[[Lang, str]] = [["py", "py"], ["r", "r"], ["lua", "lua"], ["js", "js"], ["ts", "ts"], ["jsx", "jsx|tsx"]]
+
+export fn languages_in(src: str) -> list[Lang] {
+  let found: list[Lang] = ["krasl"]
+  for [lang, pattern] in LANG_PATTERNS {
+    let re = RegExp("(^|[^\\w.])(" + pattern + ")(>\\s|\\s*\{|`)|\\buse (" + pattern + ")\\b|\\)\\s*(" + pattern + ")\\s*\{", "m")
+    if re.test(src) { found.push(lang) }
+  }
+  found
+}
+
+# the leading comment block of a file is its description
+fn describe(src: str) -> {summary: str, body: str} {
+  let lines: list[str] = []
+  for line in src.split("\n") {
+    if not line.startswith("#") { break }
+    lines.push(line.replace(RegExp(`^#\s?`), ""))
+  }
+  let text = "\n".join(lines).trim()
+  let usage = RegExp(`\n?\s*krasl examples/\S+.*$`, "m")
+  let marker = RegExp(`^\s*playground\s*:.*$`, "gim")
+  let clean = text.replace(usage, "").replace(marker, "").trim()
+  {summary: clean.split("\n")[0], body: clean}
+}
+
+fn rank(e: Example) -> int {
+  let i = ORDER.indexOf(e.name)
+  i < 0 ? 99 : i
+}
+
+export let EXAMPLES: list[Example] = do {
+  let all: list[Example] = []
+  for path, src in SOURCES {
+    let file = path.split("/")[-1]
+    let d = describe(src)
+    all.push({name: file.replace(".krasl", ""), file, src, summary: d.summary, body: d.body,
+      langs: languages_in(src), runnability: runnability(src)})
+  }
+  sorted(all, key=rank)
+}

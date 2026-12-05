@@ -6,16 +6,16 @@ use "../lib/playground_examples" {EXAMPLES}
 use "../components/Icons" {Play}
 
 # the compiler + browser runtime are only downloaded when the playground is opened
-var krasl_browser = nil
-async fn load_krasl() {
+var krasl_browser: KraslBrowser? = nil
+async fn load_krasl() -> Promise[KraslBrowser] {
   if krasl_browser == nil { krasl_browser = await js`import("@krasl/krasl/browser")` }
   krasl_browser
 }
 
-fn Editor({code, onChange, onRun}) {
+fn Editor({code, onChange, onRun}: EditorProps) -> Element {
   let colored = useHighlighter()   # plain text until Shiki is ready, then highlighted on every keystroke
-  let html = useMemo(() => highlight(code, "krasl") + "\n", [code, colored])
-  let onkey = (e) => {
+  let html: str = useMemo(() => highlight(code, "krasl") + "\n", [code, colored])
+  let onkey = fn(e: KeyboardEvent) -> nil {
     if e.key == "Enter" and (e.ctrlKey or e.metaKey) {
       e.preventDefault()
       onRun()
@@ -38,7 +38,7 @@ fn Editor({code, onChange, onRun}) {
   }
 }
 
-fn initial_code(route) {
+fn initial_code(route: Route) -> str {
   let shared = route.query.get("code")
   if shared { return decode(shared) ?? EXAMPLES[0].code }
   let ex = route.query.get("example")
@@ -46,12 +46,12 @@ fn initial_code(route) {
   EXAMPLES[0].code
 }
 
-export fn Playground({route}) {
+export fn Playground({route}: RouteProps) -> Element {
   let [code, setCode] = useState(() => initial_code(route))
-  let [out, setOut] = useState([])
-  let [status, setStatus] = useState(["idle", "ready"])
+  let [out, setOut] = useState([])        # list[OutputChunk]
+  let [status, setStatus] = useState(["idle", "ready"])   # Status
   let [shareLabel, setShareLabel] = useState("Share")
-  let outRef = useRef(nil)
+  let outRef: Ref[HTMLElement] = useRef(nil)
 
   # links from the docs ("Try it") arrive as new hashes while the playground is open
   useEffect(() => {
@@ -63,9 +63,9 @@ export fn Playground({route}) {
     if outRef.current { outRef.current.scrollTop = outRef.current.scrollHeight }
   }, [out])
 
-  let append = (text, cls) => setOut(o => [...o, [text, cls]])
+  fn append(text: str, cls: str) -> nil { setOut(o => [...o, [text, cls]]) }
 
-  async fn run() {
+  async fn run() -> Promise[nil] {
     setOut([])
     setStatus(["busy", "compiling"])
     let k = await load_krasl()
@@ -89,14 +89,14 @@ export fn Playground({route}) {
     }
   }
 
-  fn pick(e) {
+  fn pick(e: Event) -> nil {
     let ex = EXAMPLES[int(e.target.value)]
     setCode(ex.code)
     setOut([])
     setStatus(["idle", "ready"])
   }
 
-  fn share() {
+  fn share() -> nil {
     let link = location.href.split("#")[0] + "#/playground?code=" + encode(code)
     history.replaceState(nil, "", link)
     navigator.clipboard.writeText(link)

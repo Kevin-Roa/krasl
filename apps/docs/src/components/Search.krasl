@@ -1,0 +1,147 @@
+# The search box in the header and the command-palette dialog it opens ("/" or Ctrl/Cmd+K anywhere).
+# Accessible combobox pattern: the input owns a listbox of results through aria-activedescendant,
+# arrow keys move, Enter follows, Esc closes, Tab stays inside the dialog, focus returns afterwards.
+use js "react" {useState, useEffect, useRef, useMemo, useLayoutEffect}
+use "../lib/search" {search, search_index, terms_of}
+use "./Icons" {SearchIcon}
+
+let KIND_LABELS: dict[SearchKind, str] = {doc: "Docs", example: "Example", playground: "Playground"}
+let MAC: bool = RegExp("Mac|iPhone|iPad").test(navigator.platform ?? "")
+export let SHORTCUT: str = MAC ? "⌘K" : "Ctrl K"
+
+fn typing_in(target: HTMLElement?) -> bool {
+  if target == nil { return false }
+  let tag = target.tagName
+  tag == "INPUT" or tag == "TEXTAREA" or tag == "SELECT" or target.isContentEditable
+}
+
+# opens search on "/" (when not typing) and Ctrl/Cmd+K (always)
+export fn useSearchShortcut(open: fn() -> nil) -> nil {
+  useEffect(() => {
+    let onkey = (e) => {
+      let combo = (e.ctrlKey or e.metaKey) and e.key.lower() == "k"
+      let slash = e.key == "/" and not e.ctrlKey and not e.metaKey and not e.altKey and not typing_in(e.target)
+      if combo or slash {
+        e.preventDefault()
+        open()
+      }
+    }
+    addEventListener("keydown", onkey)
+    () => removeEventListener("keydown", onkey)
+  }, [open])
+  nil
+}
+
+export fn SearchButton({onOpen}: SearchButtonProps) -> Element {
+  jsx {
+    <button className="search-btn" onClick={onOpen} aria-label={`Search the site (${SHORTCUT} or /)`} aria-haspopup="dialog">
+      <SearchIcon /><span className="label">Search</span><kbd>{SHORTCUT}</kbd>
+    </button>
+  }
+}
+
+fn Highlighted({segments}: HighlightedProps) -> Element {
+  jsx { <>{segments.map((s, i) => s.hit ? <mark key={i}>{s.text}</mark> : <span key={i}>{s.text}</span>)}</> }
+}
+
+let FOCUSABLE: str = "input, button, a[href]:not([tabindex='-1']), [tabindex]:not([tabindex='-1'])"
+
+export fn SearchDialog({onClose}: SearchDialogProps) -> Element {
+  let [query, setQuery] = useState("")
+  let [active, setActive] = useState(0)
+  let input: Ref[HTMLInputElement] = useRef(nil)
+  let dialog: Ref[HTMLElement] = useRef(nil)
+  let list: Ref[HTMLElement] = useRef(nil)
+  let results: list[SearchResult] = useMemo(() => search(query), [query])
+  let terms = terms_of(query)
+  let idle = len(terms) == 0
+
+  # focus the input on open; give focus back to whatever had it on close
+  useEffect(() => {
+    let previous = document.activeElement
+    search_index()   # build the index now, so the first keystroke is instant
+    if input.current != nil { input.current.focus() }
+    () => {
+      if previous != nil and previous.focus != nil { previous.focus() }
+    }
+  }, [])
+
+  useEffect(() => { setActive(0); return }, [query])
+
+  # keep the active result visible
+  useLayoutEffect(() => {
+    let el = list.current == nil ? nil : list.current.querySelector("[aria-selected='true']")
+    if el != nil { el.scrollIntoView({block: "nearest"}) }
+    return
+  }, [active, results])
+
+  fn follow(r: SearchResult) -> nil {
+    onClose()
+    location.hash = r.record.href
+    nil
+  }
+
+  fn onkey(e: KeyboardEvent) -> nil {
+    let n = len(results)
+    if e.key == "ArrowDown" and n > 0 {
+      e.preventDefault()
+      setActive(a => (a + 1) % n)
+    } elif e.key == "ArrowUp" and n > 0 {
+      e.preventDefault()
+      setActive(a => (a - 1 + n) % n)
+    } elif e.key == "Enter" and n > 0 {
+      e.preventDefault()
+      follow(results[active])
+    } elif e.key == "Escape" {
+      e.preventDefault()
+      onClose()
+    } elif e.key == "Tab" {
+      # trap focus inside the dialog
+      let items = [...dialog.current.querySelectorAll(FOCUSABLE)]
+      if len(items) > 0 {
+        let first = items[0]
+        let last = items[-1]
+        if e.shiftKey and document.activeElement == first { e.preventDefault(); last.focus() }
+        elif not e.shiftKey and document.activeElement == last { e.preventDefault(); first.focus() }
+      }
+    }
+    nil
+  }
+
+  let option_id = (i) => "search-option-" + str(i)
+  let count = len(results)
+  let options = results.map((r, i) => jsx`
+    <a key={r.record.href + i} id={option_id(i)} role="option" aria-selected={i === active} tabIndex={-1}
+       href={r.record.href} className={"result" + (i === active ? " active" : "")}
+       onMouseMove={() => { if (i !== active) setActive(i) }} onClick={(e) => { e.preventDefault(); follow(r) }}>
+      <span className="result-head">
+        <span className={"kind kind-" + r.record.kind}>{KIND_LABELS[r.record.kind]}</span>
+        <span className="result-title"><Highlighted segments={r.title} /></span>
+        <span className="crumb">{r.record.crumb}</span>
+      </span>
+      {r.snippet.length > 0 && r.snippet[0].text ? <span className="snippet"><Highlighted segments={r.snippet} /></span> : null}
+    </a>`)
+
+  let empty = idle ?
+    jsx`<p className="search-hint">Search the docs, the examples and the playground programs. Use <kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close.</p>` :
+    jsx`<p className="search-hint">Nothing matches <b>{query}</b>. Every word has to appear; try fewer or shorter words.</p>`
+
+  jsx {
+    <div className="search-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="search-dialog" role="dialog" aria-modal="true" aria-label="Search the site" ref={dialog} onKeyDown={onkey}>
+        <div className="search-field">
+          <SearchIcon />
+          <input ref={input} type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search docs and examples…" aria-label="Search" autoComplete="off" spellCheck={false}
+            role="combobox" aria-expanded={count > 0} aria-controls="search-results" aria-autocomplete="list"
+            aria-activedescendant={count > 0 ? option_id(active) : undefined} />
+          <button className="search-close" onClick={onClose} aria-label="Close search">Esc</button>
+        </div>
+        <div className="search-results" id="search-results" role="listbox" aria-label="Results" ref={list}>
+          {count > 0 ? options : empty}
+        </div>
+        <div className="sr-only" aria-live="polite">{idle ? "" : count + (count === 1 ? " result" : " results")}</div>
+      </div>
+    </div>
+  }
+}

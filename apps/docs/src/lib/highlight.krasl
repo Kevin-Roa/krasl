@@ -4,16 +4,16 @@
 # everything is downloaded lazily: code shows as plain text until the highlighter is ready.
 use js "react" {useSyncExternalStore}
 
-let GRAMMAR = () => js`import("../../../../packages/extension-vscode/syntaxes/krasl.tmLanguage.json")`
+let GRAMMAR: Loader = () => js`import("../../../../packages/extension-vscode/syntaxes/krasl.tmLanguage.json")`
 
 # The languages Krasl embeds are loaded up front...
-let CORE = ["python", "r", "lua", "javascript", "typescript", "jsx", "tsx"]
+let CORE: list[str] = ["python", "r", "lua", "javascript", "typescript", "jsx", "tsx"]
 
-var highlighter = nil
-var version = 0
-var wanted = set()
+var highlighter: Highlighter? = nil
+var version: int = 0
+var wanted: set[str] = set()
 
-async fn build() {
+async fn build() -> Promise[nil] {
   let names = [...wanted]
   let [core, engine, krasl, ...langs] = await Promise.all([
     js`import("shiki/core")`, js`import("shiki/engine/javascript")`, GRAMMAR(), ...names.map(n => LOADERS[n]()),
@@ -30,7 +30,7 @@ async fn build() {
 }
 
 # highlight(code, lang) returns HTML (plain escaped text until Shiki has loaded, or for unknown languages)
-export fn highlight(code, lang = "krasl") {
+export fn highlight(code: str, lang: str = "krasl") -> str {
   let id = ALIASES[lang] ?? lang
   want(id == "krasl" ? tags_in(code) : [id])
   if highlighter == nil or not highlighter.getLoadedLanguages().includes(id) { return esc(code) }
@@ -39,19 +39,19 @@ export fn highlight(code, lang = "krasl") {
 }
 
 # components call this to re-render once the highlighter is (re)built
-export fn useHighlighter() => useSyncExternalStore(subscribe, () => version)
+export fn useHighlighter() -> int => useSyncExternalStore(subscribe, () => version)
 
-var listeners = []
-fn subscribe(f) {
+var listeners: list[fn() -> nil] = []
+fn subscribe(f: fn() -> nil) -> fn() -> nil {
   listeners.push(f)
   () => { listeners = listeners.filter(g => g != f) }
 }
 
 # ...others (code fences, tagged strings like """sql) when a page first uses them. Compiled grammars are
 # cached, so a language Krasl embeds has to be there when the highlighter is created: rebuild it.
-var queue = Promise.resolve()
-var scheduled = false
-fn want(names) {
+var queue: Promise[nil] = Promise.resolve()
+var scheduled: bool = false
+fn want(names: list[str]) -> nil {
   let missing = names.filter(n => n in LOADERS and n not in wanted)
   if len(missing) == 0 { return }
   for n in missing { wanted.add(n) }
@@ -63,11 +63,11 @@ fn want(names) {
   }, 0)
 }
 
-let TAGGED = RegExp(`("""|''')([A-Za-z][\w+#.-]*)[ \t]*$`, "gm")
-fn tags_in(code) => [...code.matchAll(TAGGED)].map(m => ALIASES[m[2].lower()] ?? m[2].lower())
+let TAGGED: RegExp = RegExp(`("""|''')([A-Za-z][\w+#.-]*)[ \t]*$`, "gm")
+fn tags_in(code: str) -> list[str] => [...code.matchAll(TAGGED)].map(m => ALIASES[m[2].lower()] ?? m[2].lower())
 
 # Vite needs literal import() calls to split every grammar into its own chunk
-let LOADERS = js`({
+let LOADERS: dict[str, Loader] = js`({
   python: () => import("shiki/langs/python.mjs"), r: () => import("shiki/langs/r.mjs"),
   lua: () => import("shiki/langs/lua.mjs"), javascript: () => import("shiki/langs/javascript.mjs"),
   typescript: () => import("shiki/langs/typescript.mjs"), jsx: () => import("shiki/langs/jsx.mjs"),
@@ -86,17 +86,17 @@ let LOADERS = js`({
 })`
 
 # code-fence names and string tags -> Shiki language names
-let ALIASES = {kr: "krasl", py: "python", sh: "shellscript", bash: "shellscript", shell: "shellscript",
+let ALIASES: dict[str, str] = {kr: "krasl", py: "python", sh: "shellscript", bash: "shellscript", shell: "shellscript",
   zsh: "shellscript", console: "shellscript", js: "javascript", mjs: "javascript", ts: "typescript",
   yml: "yaml", md: "markdown", svg: "xml", gql: "graphql", ps1: "powershell", pwsh: "powershell",
   regex: "regexp", dockerfile: "docker", "c++": "cpp", rs: "rust", cs: "csharp", "c#": "csharp"}
 
-fn esc(s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+fn esc(s: str) -> str => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 
 let ITALIC = 1
 let BOLD = 2
 
-fn token_html(t) {
+fn token_html(t: Token) -> str {
   var style = t.color != nil and t.color != INK ? "color:" + t.color : ""
   if t.fontStyle > 0 and t.fontStyle & ITALIC { style += ";font-style:italic" }
   if t.fontStyle > 0 and t.fontStyle & BOLD { style += ";font-weight:600" }
@@ -105,13 +105,13 @@ fn token_html(t) {
 
 # A theme whose colors are the site's CSS variables (styles.css), so light and dark mode just work.
 let INK = "var(--code-ink)"
-fn rule(scope, color, fontStyle = nil) {
+fn rule(scope: list[str], color: str, fontStyle: str? = nil) -> ThemeRule {
   let settings = {foreground: color == "ink" ? INK : "var(--hl-{color})"}
   if fontStyle != nil { settings.fontStyle = fontStyle }
   {scope, settings}
 }
 
-let THEME = {
+let THEME: ShikiTheme = {
   name: "krasl-site",
   type: "light",
   colors: {"editor.foreground": INK, "editor.background": "var(--code-bg)"},

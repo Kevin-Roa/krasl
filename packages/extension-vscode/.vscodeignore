@@ -5,6 +5,7 @@
 !syntaxes/**
 !language-configuration.json
 !icon.png
+!file-icon.svg
 !README.md
 !LICENSE
 !package.json

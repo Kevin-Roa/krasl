@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url);
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 const NAME = 'krasl-vscode';
-const FILES = ['dist/extension.js', 'dist/server.js', 'syntaxes', 'language-configuration.json', 'icon.png', 'README.md', 'LICENSE', '.vscodeignore'];
+const FILES = ['dist/extension.js', 'dist/server.js', 'syntaxes', 'language-configuration.json', 'icon.png', 'file-icon.svg', 'README.md', 'LICENSE', '.vscodeignore'];
 
 for (const f of ['dist/extension.js', 'dist/server.js']) {
   if (!fs.existsSync(path.join(root, f))) { console.error(`missing ${f}: run \`npm run build\` first`); process.exit(1); }

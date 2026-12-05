@@ -374,7 +374,7 @@ export function definedNames(lang, code) {
     for (const raw of lines) {
       if (cont > 0) { cont += bracketDelta(raw); continue; }
       if (/^\s/.test(raw) || raw.trim() === '' || raw.startsWith('#')) continue;
-      const line = raw.replace(/#.*$/, '');
+      const line = stripPyComment(raw);
       cont = Math.max(0, bracketDelta(line));
       let m;
       if ((m = /^(?:async\s+)?def\s+([A-Za-z_]\w*)/.exec(line))) add(m[1]);
@@ -505,6 +505,22 @@ export function definedNames(lang, code) {
     }
   }
   return out;
+}
+
+/**
+ * Remove a trailing Python `# comment`, ignoring `#` inside string literals.
+ * @param {string} line
+ */
+function stripPyComment(line) {
+  /** @type {string | null} */
+  let q = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+    if (c === '#') return line.slice(0, i);
+    if (c === '"' || c === "'") q = c;
+  }
+  return line;
 }
 
 function bracketDelta(line) {

@@ -3,32 +3,9 @@ use js "react" {useState, useEffect, useMemo, useRef}
 use "../lib/markdown" {render_markdown}
 use "../lib/highlight" {useHighlighter}
 use "../components/Icons" {Menu}
-use js "../../content/getting-started.md?raw" as getting_started
-use js "../../content/language.md?raw" as language
-use js "../../content/interop.md?raw" as interop
-use js "../../content/react.md?raw" as react_doc
-use js "../../content/bundlers.md?raw" as bundlers
-use js "../../content/configuration.md?raw" as configuration
-use js "../../content/editor.md?raw" as editor
-use js "../../content/ai-agents.md?raw" as ai_agents
-use js "../../content/architecture.md?raw" as architecture
-use js "../../content/security.md?raw" as security
-
-let PAGES = [
-  {slug: "getting-started", title: "Getting started", group: "Introduction", source: getting_started},
-  {slug: "language", title: "Language reference", group: "Krasl", source: language},
-  {slug: "interop", title: "Interop", group: "Polyglot", source: interop},
-  {slug: "react", title: "React & JSX", group: "Polyglot", source: react_doc},
-  {slug: "bundlers", title: "Bundlers & browsers", group: "Tooling", source: bundlers},
-  {slug: "configuration", title: "Configuration", group: "Tooling", source: configuration},
-  {slug: "editor", title: "Editor support", group: "Tooling", source: editor},
-  {slug: "ai-agents", title: "AI agents (MCP)", group: "Tooling", source: ai_agents},
-  {slug: "architecture", title: "Architecture", group: "Internals", source: architecture},
-  {slug: "security", title: "Security model", group: "Internals", source: security},
-]
-
-fn Sidebar({current, open, onNavigate}) {
-  let groups = []
+use "../lib/docs_pages" {PAGES}
+fn Sidebar({current, open, onNavigate}: SidebarProps) -> Element {
+  let groups: list[{name: str, pages: list[DocPage]}] = []
   for p in PAGES {
     if len(groups) == 0 or groups[-1].name != p.group { groups.push({name: p.group, pages: []}) }
     groups[-1].pages.push(p)
@@ -42,7 +19,7 @@ fn Sidebar({current, open, onNavigate}) {
 }
 
 # highlight the section currently in view
-fn useActiveHeading(ids) {
+fn useActiveHeading(ids: list[str]) -> str? {
   let [active, setActive] = useState(nil)
   useEffect(() => {
     let onscroll = () => {
@@ -60,7 +37,7 @@ fn useActiveHeading(ids) {
   active
 }
 
-fn Toc({slug, toc}) {
+fn Toc({slug, toc}: TocProps) -> Element? {
   let active = useActiveHeading(toc.map(t => t.id))
   if len(toc) == 0 { return nil }
   let links = toc.map((t) => jsx`
@@ -68,15 +45,15 @@ fn Toc({slug, toc}) {
   jsx { <nav className="toc" aria-label="On this page"><h5>On this page</h5>{links}</nav> }
 }
 
-export fn Docs({route}) {
+export fn Docs({route}: RouteProps) -> Element {
   let slug = route.parts[1] ?? "getting-started"
   let anchor = route.parts[2]
   let index = max(0, PAGES.findIndex(p => p.slug == slug))
   let page = PAGES[index]
   let colored = useHighlighter()
-  let doc = useMemo(() => render_markdown(page.source, page.slug), [page.slug, colored])
+  let doc: RenderedDoc = useMemo(() => render_markdown(page.source, page.slug), [page.slug, colored])
   let [menu, setMenu] = useState(false)
-  let article = useRef(nil)
+  let article: Ref[HTMLElement] = useRef(nil)
 
   # scroll to the requested section (or the top of a new page)
   useEffect(() => {

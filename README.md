@@ -141,6 +141,7 @@ The documentation site lives in [`apps/docs`](apps/docs). It's a React app writt
 | [maze.krasl](examples/maze.krasl) | Lua carves a maze, Krasl solves it with BFS, Python's A* double-checks |
 | [callback_inception.krasl](examples/callback_inception.krasl) | one call dives Krasl → Python → R → Lua → JS → Krasl and back |
 | [jsx_ssr.krasl](examples/jsx_ssr.krasl) | Python stats + R trend + JSX, rendered to an HTML report with react-dom/server |
+| [polyglot_plots.krasl](examples/polyglot_plots.krasl) | Lua simulates an experiment, matplotlib and R base graphics chart it as SVG, Krasl previews it in the terminal and writes an HTML report |
 | [data_pipeline.krasl](examples/data_pipeline.krasl), [hello.krasl](examples/hello.krasl), [web_scrape_like.krasl](examples/web_scrape_like.krasl) | the basics |
 
 ## Project layout

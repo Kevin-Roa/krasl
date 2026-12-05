@@ -2,12 +2,13 @@
 use js "marked" {Marked}
 use "./highlight" {highlight}
 use "./share" {playground_link}
+use "./runnability" {runnability}
 
-let LANG_LABELS = {krasl: "krasl", py: "python", python: "python", r: "R", lua: "lua", js: "javascript",
+let LANG_LABELS: dict[str, str] = {krasl: "krasl", py: "python", python: "python", r: "R", lua: "lua", js: "javascript",
   ts: "typescript", jsx: "jsx", tsx: "tsx", sh: "shell", bash: "shell", json: "json", html: "html", css: "css",
   sql: "sql", yaml: "yaml", text: "text"}
 
-export fn slugify(text) {
+export fn slugify(text: str) -> str {
   text.lower()
     .replace(RegExp(`<[^>]+>`, "g"), "")
     .replace(RegExp(`&[a-z]+;`, "g"), "")
@@ -16,32 +17,35 @@ export fn slugify(text) {
     .replace(RegExp(`\s+`, "g"), "-")
 }
 
-export fn code_html(text, lang = "") {
+# A code block's HTML. Krasl code gets a "Try it" link unless it can't run in the browser playground
+# (`runnable` overrides the automatic check from lib/runnability).
+export fn code_html(text: str, lang: str? = "", runnable: bool? = nil) -> str {
   let l = (lang ?? "").split(" ")[0]
   let label = LANG_LABELS[l] ?? (l != "" ? l : "text")
   let body = highlight(text, l == "" ? "text" : l)
-  let try_it = l == "krasl" ? "<a href=\"{playground_link(text)}\" title=\"Open this code in the playground\">Try it ↗</a>" : ""
+  let can_run = l == "krasl" and (runnable ?? runnability(text).browser)
+  let try_it = can_run ? "<a href=\"{playground_link(text)}\" title=\"Open this code in the playground\">Try it ↗</a>" : ""
   """<div class="code"><div class="code-bar"><span class="lang">{label}</span><span class="spacer"></span>{try_it}<button data-copy title="Copy code">Copy</button></div><pre><code>{body}</code></pre></div>"""
 }
 
 # turn links between the markdown files into in-site routes
-fn doc_href(href) {
+export fn doc_href(href: str) -> str {
   let m = RegExp(`^(?:\./)?([\w-]+)\.md(?:#(.*))?$`).exec(href)
   if m == nil { return href }
   "#/docs/{m[1]}" + (m[2] ? "/{m[2]}" : "")
 }
 
-var toc = []
+var toc: list[TocEntry] = []
 var page_slug = ""
 
-fn heading_html(depth, inner, raw) {
+fn heading_html(depth: int, inner: str, raw: str) -> str {
   let id = slugify(raw)
   if depth > 1 and depth < 4 { toc.push({depth, id, text: inner.replace(RegExp(`<[^>]+>`, "g"), "")}) }
   let anchor = depth > 1 ? "<a class=\"anchor\" href=\"#/docs/{page_slug}/{id}\" aria-label=\"Link to this section\">#</a>" : ""
   "<h{depth} id=\"{id}\">{inner}{anchor}</h{depth}>"
 }
 
-let md = js {
+let md: MarkdownParser = js {
   new Marked({
     gfm: true,
     renderer: {
@@ -57,9 +61,9 @@ let md = js {
   })
 }
 
-export fn render_markdown(source, slug) {
+export fn render_markdown(source: str, slug: str) -> RenderedDoc {
   toc = []
   page_slug = slug
-  let html = md.parse(source)
+  let html: str = md.parse(source)
   {html, toc: [...toc]}
 }

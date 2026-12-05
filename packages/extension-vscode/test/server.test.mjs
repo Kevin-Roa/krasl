@@ -77,7 +77,7 @@ after(async () => {
 test('diagnostics: a syntax error is reported at its position', async () => {
   const text = 'let ok = 1\nlet x = (1 + \nprint(x)\n';
   const { wait } = open('broken.krasl', text);
-  const d = await wait;
+  const d = (await wait).filter((x) => x.severity === 1);
   assert.equal(d.length, 1, JSON.stringify(d));
   assert.equal(d[0].severity, 1);
   assert.equal(d[0].source, 'krasl');
@@ -88,7 +88,7 @@ test('diagnostics: a syntax error is reported at its position', async () => {
 
 test('diagnostics: compile errors beyond parsing (let reassignment), and a clean file', async () => {
   const bad = open('reassign.krasl', 'let x = 1\nx = 2\n');
-  const d = await bad.wait;
+  const d = (await bad.wait).filter((x) => x.severity === 1);
   assert.equal(d.length, 1);
   assert.equal(d[0].range.start.line, 1);
   assert.match(d[0].message, /cannot reassign 'x'/);
@@ -167,7 +167,7 @@ test('hover: builtin docs and user symbols', async () => {
 
 test('signature help for a user function', async () => {
   const s = await conn.sendRequest('textDocument/signatureHelp', { textDocument: { uri: main.uri }, position: pos(MAIN, '"Ada", ', 7) });
-  assert.equal(s.signatures[0].label, 'greet(name, greeting = "hi")');
+  assert.equal(s.signatures[0].label, 'greet(name, greeting = "hi") -> nil');
   assert.equal(s.activeParameter, 1);
   const b = await conn.sendRequest('textDocument/signatureHelp', { textDocument: { uri: main.uri }, position: pos(MAIN, 'print(root', 6) });
   assert.match(b.signatures[0].label, /^print\(/);

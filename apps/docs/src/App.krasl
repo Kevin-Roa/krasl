@@ -1,23 +1,24 @@
-# The site shell: header, theme, routing.
-use js "react" {useState, useEffect}
+# The site shell: header, theme, search, routing.
+use js "react" {useState, useEffect, useCallback}
 use "./lib/router" {useRoute}
 use "./components/Icons" {Sun, Moon}
+use "./components/Search" {SearchButton, SearchDialog, useSearchShortcut}
 use "./pages/Home" {Home}
 use "./pages/Docs" {Docs}
 use "./pages/Playground" {Playground}
 use "./pages/Examples" {Examples}
 
-fn stored_theme() {
+fn stored_theme() -> Theme? {
   try { localStorage.getItem("krasl-theme") } catch e { nil }
 }
 
-fn system_dark() => matchMedia("(prefers-color-scheme: dark)").matches
+fn system_dark() -> bool => matchMedia("(prefers-color-scheme: dark)").matches
 
-fn useTheme() {
+fn useTheme() -> [Theme, fn() -> nil] {
   let [theme, setTheme] = useState(stored_theme)
-  let effective = theme ?? (system_dark() ? "dark" : "light")
-  fn toggle() {
-    let next = effective == "dark" ? "light" : "dark"
+  let effective: Theme = theme ?? (system_dark() ? "dark" : "light")
+  fn toggle() -> nil {
+    let next: Theme = effective == "dark" ? "light" : "dark"
     document.documentElement.dataset.theme = next
     try { localStorage.setItem("krasl-theme", next) } catch e { }
     setTheme(next)
@@ -26,7 +27,7 @@ fn useTheme() {
 }
 
 # one delegated listener gives every code block (markdown or React) a working Copy button
-fn install_copy_buttons() {
+fn install_copy_buttons() -> Cleanup {
   let onclick = (e) => {
     let btn = e.target.closest("[data-copy]")
     if btn == nil { return }
@@ -40,15 +41,18 @@ fn install_copy_buttons() {
   () => document.removeEventListener("click", onclick)
 }
 
-let NAV = [["docs", "Docs"], ["examples", "Examples"], ["playground", "Playground"]]
+let NAV: list[NavItem] = [{id: "docs", label: "Docs"}, {id: "examples", label: "Examples"}, {id: "playground", label: "Playground"}]
 
-fn Header({page, theme, onToggle}) {
-  let links = NAV.map(([id, label]) => jsx`<a key={id} href={"#/" + id} className={page === id ? "active" : ""}>{label}</a>`)
+let TITLES: dict[str, str] = {docs: "Docs", playground: "Playground", examples: "Examples"}
+
+fn Header({page, theme, onToggle, onSearch}: HeaderProps) -> Element {
+  let links = NAV.map((n) => jsx`<a key={n.id} href={"#/" + n.id} className={page === n.id ? "active" : ""}>{n.label}</a>`)
   jsx {
     <header className="header">
       <a className="brand" href="#/"><img src="./icon.svg" alt="" /><span className="word">Krasl</span> <small>v0.1</small></a>
       <nav className="nav" aria-label="Main">{links}</nav>
       <div className="header-spacer" />
+      <SearchButton onOpen={onSearch} />
       <button className="icon-btn" onClick={onToggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
         {theme === "dark" ? <Sun /> : <Moon />}
       </button>
@@ -56,11 +60,26 @@ fn Header({page, theme, onToggle}) {
   }
 }
 
-export fn App() {
+# A new route starts at the top of the page. Docs pages handle their own scrolling, because a docs
+# route can name a section (#/docs/page/section) to scroll to instead.
+fn useScrollToTop(route: Route) -> nil {
+  let path = route.parts.join("/")
+  useEffect(() => {
+    if route.parts[0] != "docs" { scrollTo(0, 0) }
+    return
+  }, [path])
+  nil
+}
+
+export fn App() -> Element {
   let route = useRoute()
   let page = route.parts[0] ?? ""
   let [theme, toggle] = useTheme()
+  let [searching, setSearching] = useState(false)
+  let openSearch = useCallback(() => setSearching(true), [])
   useEffect(install_copy_buttons, [])
+  useSearchShortcut(openSearch)
+  useScrollToTop(route)
 
   let view = match page {
     "docs" => jsx`<Docs route={route} />`
@@ -69,14 +88,15 @@ export fn App() {
     _ => jsx`<Home />`
   }
   useEffect(() => {
-    let titles = {docs: "Docs", playground: "Playground", examples: "Examples"}
-    document.title = page in titles ? "{titles[page]} · Krasl" : "Krasl: one file, five languages"
+    document.title = page in TITLES ? "{TITLES[page]} · Krasl" : "Krasl: one file, five languages"
+    return
   }, [page])
 
   jsx {
     <>
-      <Header page={page} theme={theme} onToggle={toggle} />
+      <Header page={page} theme={theme} onToggle={toggle} onSearch={openSearch} />
       <main>{view}</main>
+      {searching ? <SearchDialog onClose={() => setSearching(false)} /> : null}
     </>
   }
 }

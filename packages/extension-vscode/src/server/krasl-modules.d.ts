@@ -1,22 +1,7 @@
-// Types for the parts of @krasl/krasl (plain JavaScript) that the server bundles.
+// Types for compiler internals that @krasl/krasl does not export (its public entry points ship
+// their own .d.ts).
 // `krasl-lexer` and `krasl-builtins` are esbuild aliases for files the package does not export
 // (see scripts/build.mjs).
-
-declare module '@krasl/krasl/compiler' {
-  export class KraslSyntaxError extends Error {
-    file: string;
-    line: number;
-    col: number;
-  }
-  export function compile(src: string, opts?: { file?: string; [k: string]: unknown }): { code: string };
-  export function parse(src: string, file?: string): unknown;
-}
-
-declare module '@krasl/krasl/compiler/foreign' {
-  export const LANG_ALIASES: Record<string, string>;
-  export function definedNames(lang: string, code: string): string[] | Set<string>;
-  export function freeIdentifiers(lang: string, code: string): string[] | Set<string>;
-}
 
 declare module 'krasl-lexer' {
   export interface Token {
@@ -45,4 +30,22 @@ declare module 'krasl-lexer' {
 
 declare module 'krasl-builtins' {
   export const BUILTIN_NAMES: Set<string>;
+}
+
+declare module 'krasl-parser' {
+  /** AST node: `type`, position of its first token (`pos`, relative to the parsed text), and node-specific fields. */
+  export interface Node {
+    type: string;
+    pos: number;
+    line: number;
+    col: number;
+    [key: string]: any;
+  }
+  export class Parser {
+    constructor(src: string, file?: string, opts?: { posOffset?: number });
+    tok: { t: string; v: unknown; s: number; e: number };
+    parenStack: boolean[];
+    parseExpr(): Node;
+    parseProgram(): { type: 'Program'; body: Node[] };
+  }
 }

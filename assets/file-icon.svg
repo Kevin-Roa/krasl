@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <defs>
+    <linearGradient id="k-gs" x1="0" y1="1" x2="0" y2="15" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#f97316"/></linearGradient>
+    <linearGradient id="k-ga" x1="0" y1="0" x2="11" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ec4899"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
+    <linearGradient id="k-gl" x1="0" y1="0" x2="11" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#06b6d4"/><stop offset="1" stop-color="#10b981"/></linearGradient>
+    <rect id="k-stem" x="2" y="1" width="4" height="14" rx="2"/>
+    <rect id="k-arm" x="-1.8" y="-1.8" width="13.5" height="3.6" rx="1.8" transform="translate(4.6 8) rotate(-36)"/>
+    <rect id="k-leg" x="-1.8" y="-1.8" width="13.5" height="3.6" rx="1.8" transform="translate(4.6 8) rotate(36)"/>
+    <clipPath id="k-cs"><use href="#k-stem"/></clipPath>
+    <clipPath id="k-csa" clip-path="url(#k-cs)"><use href="#k-arm"/></clipPath>
+  </defs>
+  <use href="#k-stem" fill="url(#k-gs)"/>
+  <use href="#k-arm" fill="url(#k-ga)"/>
+  <use href="#k-leg" fill="url(#k-gl)"/>
+  <use href="#k-leg" fill="#fff" clip-path="url(#k-csa)"/>
+</svg>

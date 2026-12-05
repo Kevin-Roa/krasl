@@ -12,20 +12,55 @@ Each release also attaches the `.vsix` file to its GitHub release, for offline i
 
 ## Language server
 
-- **Diagnostics.** Syntax and compile errors come from the real Krasl compiler as you type, for example a missing `)` or reassigning a `let` binding.
-- **Completion:**
-  - names in scope: `let`/`var` bindings, functions, classes, parameters, loop and `catch` variables, match-arm bindings, `use` aliases and imported names, and names defined by embedded blocks (`py { x = 1 }` makes `x` available)
-  - the prelude (`print`, `len`, `sorted`, ...) with signatures and docs
-  - keywords and language tags
-  - snippets for `fn`, `if`, `for`, `match`, `try`, `class`, `use`, `py { }` blocks and more
-  - `self.` lists the class's fields and methods, including inherited ones and fields assigned through `init(self.x)` or `self.x = ...`
-  - `alias.` lists the exports of an imported Krasl module
-- **Hover.** Shows builtin documentation, or a symbol's kind, signature and declaration line. For imported names it shows the declaration in the other file.
-- **Go to definition.** Works for local and top-level declarations, class members via `self.x`, names defined by embedded code, and names imported from other `.krasl` files. On a `use "./file"` spec it opens that file, which also works for `.py`, `.R` and `.lua` files.
-- **Outline.** Lists top-level declarations, classes with their members, and nested functions.
-- **Signature help.** Covers your functions, class constructors (`init`), methods called on `self.` and builtins. Named arguments (`f(x, sep=...)`) select the matching parameter.
+The server keeps working on half-typed code. Only the compile errors come from the compiler. Every other feature uses a forgiving analysis built on the compiler's lexer, plus type inference that parses one expression at a time, so one broken line doesn't switch the editor off.
 
-The server keeps working on half-typed code. Only the diagnostics come from the compiler. Every other feature uses a separate, forgiving analysis built on the compiler's lexer, which recovers from errors.
+### Inferred types
+
+Krasl is dynamically typed. The editor infers what it can, shows `unknown` when it can't, and never needs annotations:
+
+```krasl
+let person = {name: "Ada", age: 36}      # {name: str, age: int}, and person. completes name and age
+let doubled = [1, 2, 3].map(x => x * 2)  # list[int]
+let rex = Dog("Rex")                      # Dog: fields from init(self.x) and self.x = ..., methods
+let n: int = 5                            # an annotation wins over inference
+```
+
+It covers literals, operators, the prelude (`len` gives `int`, `keys` gives `list[str]`), calls to your own functions (from `=> expr` bodies, `return`s and the last expression of a block), class instances, loop variables, destructuring, lambda parameters of `map`/`filter`/`sorted(key=...)`, match bindings and JavaScript globals.
+
+### Features
+
+- **Diagnostics:**
+  - compile errors from the compiler, as you type
+  - unused variables, functions and imports, shown faded
+  - type checks (`krasl.typeCheck`), conservative by design. In `basic` mode (the default) they only flag:
+    - calling something that is certainly not a function
+    - passing too many arguments to a Krasl function
+    - members that don't exist on a dict literal or a Krasl class instance
+
+    `strict` adds undeclared names, missing or unknown named arguments, and unknown members of strings and lists.
+- **Completion:**
+  - names in scope, the prelude, keywords, language tags and snippets
+  - members after `.` from the inferred type: dict keys, class members, Krasl's Python-style string methods plus the JavaScript ones, module exports, `Math.`, `console.`, `JSON.`, `document.`, `process.`, and so on
+  - JavaScript globals
+  - file paths in `use "./..."` and npm package names in `use js "..."`
+- **Hover:** shows `name: type` for every declaration, builtin docs, JavaScript globals, and what a `use` statement imports.
+- **Signature help** for your functions, constructors, methods, builtins and JavaScript functions.
+- **Inlay hints:** inferred types after `let`/`var` names and parameter names at call sites. Each can be turned off.
+- **Navigation:**
+  - **go to definition**, **find all references**, **highlights** (read/write) and **rename**, across all `.krasl` files in the workspace. An exported name is followed into every file that imports it, including `alias.name` uses. Class members are followed through `self.x`. Names read by embedded code (`py { print(total) }`) are renamed too. Built-ins and JavaScript globals can't be renamed.
+  - **call hierarchy**, **outline** and **workspace symbols** (Ctrl+T)
+- **Semantic highlighting** tells apart parameters, functions, classes, methods, builtins, JavaScript globals and names defined by embedded code. `let` bindings are marked read-only, since they can't be reassigned; `var` bindings aren't.
+- **Code actions:**
+  - turn a reassigned `let` into `var`
+  - remove an unused import, variable or function, or prefix it with `_`
+  - add a missing `use "./module" { name }` when another file in the workspace exports the name
+  - turn `"a" + x + "b"` into `"a{x}b"`
+- **Formatting** (Format Document) only changes indentation (from bracket nesting) and trailing whitespace. It never touches strings, embedded code or block comments, and formatting twice gives the same result.
+- **Folding**, **smart selection**, clickable `use "./file"` paths, a **Run file** code lens and ▶ button (**Krasl: Run File** runs `krasl run <file>` in a terminal), and a status item that lists the embedded languages a file uses.
+
+### JavaScript globals
+
+Krasl compiles to JavaScript, so every JavaScript global is available: `Math`, `JSON`, `console`, `fetch`, `Promise`, `Map`, `setTimeout`, `URL`, `document` and `window` in browsers, `process` in Node.js, and so on. The editor completes and documents them, and types their members from TypeScript's own library declarations (ES2023, DOM and Node.js). It never reports them as undefined.
 
 ## Inside embedded code
 
@@ -58,9 +93,17 @@ The grammar file is `packages/extension-vscode/syntaxes/krasl.tmLanguage.json`, 
 
 | setting | default | |
 |---|---|---|
-| `krasl.diagnostics.enable` | `true` | Report compiler errors as you type. |
+| `krasl.diagnostics.enable` | `true` | Report errors and warnings as you type. |
 | `krasl.diagnostics.delay` | `250` | Milliseconds to wait after an edit before checking again. |
+| `krasl.diagnostics.unused` | `true` | Fade unused variables, functions and imports. |
+| `krasl.typeCheck` | `"basic"` | `off`, `basic` (only certain mistakes) or `strict`. |
 | `krasl.completion.snippets` | `true` | Offer snippets in completion. |
+| `krasl.completion.jsGlobals` | `true` | Offer JavaScript globals in completion. |
+| `krasl.inlayHints.types` | `true` | Show inferred types after `let`/`var` names. |
+| `krasl.inlayHints.parameterNames` | `true` | Show parameter names at call sites. |
+| `krasl.format.enable` | `true` | Enable Format Document. |
+| `krasl.codeLens.run` | `true` | Show the *Run file* code lens. |
+| `krasl.run.command` | `""` | Command for *Krasl: Run File*. By default it uses a local `krasl` install, else `npx`. |
 | `krasl.embedded.forwarding` | `true` | Forward requests inside embedded code to that language's extension. |
 | `krasl.trace.server` | `"off"` | Log language server traffic to *Output › Krasl Language Server*. |
 

@@ -1,0 +1,25 @@
+# The documentation pages in sidebar order: the markdown in apps/docs/content, imported as raw text.
+# Shared by the docs page and the search index.
+use js "../../content/getting-started.md?raw" as getting_started
+use js "../../content/language.md?raw" as language
+use js "../../content/interop.md?raw" as interop
+use js "../../content/react.md?raw" as react_doc
+use js "../../content/bundlers.md?raw" as bundlers
+use js "../../content/configuration.md?raw" as configuration
+use js "../../content/editor.md?raw" as editor
+use js "../../content/ai-agents.md?raw" as ai_agents
+use js "../../content/architecture.md?raw" as architecture
+use js "../../content/security.md?raw" as security
+
+export let PAGES: list[DocPage] = [
+  {slug: "getting-started", title: "Getting started", group: "Introduction", source: getting_started},
+  {slug: "language", title: "Language reference", group: "Krasl", source: language},
+  {slug: "interop", title: "Interop", group: "Polyglot", source: interop},
+  {slug: "react", title: "React & JSX", group: "Polyglot", source: react_doc},
+  {slug: "bundlers", title: "Bundlers & browsers", group: "Tooling", source: bundlers},
+  {slug: "configuration", title: "Configuration", group: "Tooling", source: configuration},
+  {slug: "editor", title: "Editor support", group: "Tooling", source: editor},
+  {slug: "ai-agents", title: "AI agents (MCP)", group: "Tooling", source: ai_agents},
+  {slug: "architecture", title: "Architecture", group: "Internals", source: architecture},
+  {slug: "security", title: "Security model", group: "Internals", source: security},
+]

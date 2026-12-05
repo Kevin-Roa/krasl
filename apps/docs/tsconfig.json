@@ -1,5 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
-  // The site itself is written in Krasl; only the Vite config is JavaScript.
-  "include": ["vite.config.js"]
+  // The site is written in Krasl, whose annotations are erased by the compiler (see src/types.ts).
+  // tsc checks the TypeScript and JavaScript around it: the shared shapes in src/types.ts, the Vite
+  // config and the annotation checker that `npm run typecheck` runs afterwards.
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client", "@krasl/krasl/client"]
+  },
+  "include": ["vite.config.js", "src/**/*.ts", "scripts/**/*.mjs"]
 }

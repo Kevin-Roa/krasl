@@ -1,0 +1,31 @@
+# Can a program run in the browser playground? Decided from its source, two ways:
+#   - an explicit marker comment:   # playground: no  (optional reason)
+#   - things the browser runtime can't provide: Node built-ins (node:fs, child_process, ...),
+#     Node's process object, local files next to the program (use py "./helpers.py"), and Python
+#     modules Pyodide lacks (subprocess, multiprocessing, socket).
+# Anything else runs: npm packages come from esm.sh, Python from Pyodide, R from webR, Lua from wasmoon.
+
+let MARKER = RegExp(`^\s*#\s*playground\s*:\s*(no|off|false|cli)\b[ \t:,(-]*([^)\n]*)`, "im")
+let NODE_BUILTINS = ["fs", "fs/promises", "path", "os", "child_process", "worker_threads", "net", "http", "https",
+  "cluster", "dgram", "readline", "tty", "vm", "zlib"]
+let USE_JS = RegExp(`^\s*use\s+(?:js|ts)\s+"([^"]+)"`, "gm")
+let USE_LOCAL = RegExp(`^\s*use\s+(py|python|r|lua|js|ts)\s+"(\.{1,2}/[^"]+)"`, "gm")
+let NODE_PROCESS = RegExp(`(^|[^\w.])process\.(argv|env|exit|cwd|stdout|stdin|stderr|platform)\b`)
+let PY_MISSING = RegExp(`^\s*(?:py>\s*)?(?:import|from)\s+(subprocess|multiprocessing|socket)\b`, "m")
+
+export fn runnability(src: str) -> Runnability {
+  let reasons: list[str] = []
+  for m in src.matchAll(USE_JS) {
+    let spec = m[1]
+    if spec.startswith("node:") or spec in NODE_BUILTINS { reasons.push("uses Node's {spec.replace('node:', '')} module") }
+  }
+  for m in src.matchAll(USE_LOCAL) { reasons.push("loads the local file {m[2]}") }
+  if NODE_PROCESS.test(src) { reasons.push("uses Node's process object") }
+  let py = PY_MISSING.exec(src)
+  if py != nil { reasons.push("imports Python's {py[1]}, which Pyodide doesn't have") }
+  # the marker's own reason comes first; a bare marker only counts when nothing else explains it
+  let marker = MARKER.exec(src)
+  if marker != nil and marker[2].trim() != "" { reasons.unshift(marker[2].trim()) }
+  elif marker != nil and len(reasons) == 0 { reasons.push("marked as command-line only") }
+  {browser: len(reasons) == 0 and marker == nil, reasons}
+}

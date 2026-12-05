@@ -2,7 +2,7 @@
   "name": "@krasl/extension-vscode",
   "private": true,
   "displayName": "Krasl",
-  "description": "Krasl language support: IntelliSense, diagnostics, outline and highlighting, including embedded Python, R, Lua, JavaScript and TypeScript",
+  "description": "Krasl language support: IntelliSense with type inference, references and rename, diagnostics, formatting, and highlighting, including embedded Python, R, Lua, JavaScript and TypeScript",
   "version": "0.1.0",
   "publisher": "krasl",
   "license": "MIT",
@@ -43,9 +43,10 @@
     "grammar": "node scripts/build-grammar.mjs",
     "grammar:check": "node scripts/build-grammar.mjs --check",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs",
+    "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
-    "install-local": "node scripts/install-local.mjs"
+    "install-local": "node scripts/install-local.mjs",
+    "globals": "node scripts/build-js-globals.mjs"
   },
   "contributes": {
     "languages": [
@@ -61,8 +62,8 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./icon.png",
-          "dark": "./icon.png"
+          "light": "./file-icon.svg",
+          "dark": "./file-icon.svg"
         }
       }
     ],
@@ -132,6 +133,26 @@
           "minimum": 0,
           "description": "Milliseconds to wait after the last edit before re-checking a file."
         },
+        "krasl.diagnostics.unused": {
+          "type": "boolean",
+          "default": true,
+          "description": "Mark unused variables, functions and imports (faded, with quick fixes to remove or rename them)."
+        },
+        "krasl.typeCheck": {
+          "type": "string",
+          "enum": [
+            "off",
+            "basic",
+            "strict"
+          ],
+          "default": "basic",
+          "enumDescriptions": [
+            "No type checks.",
+            "Warn only about certain mistakes: calling a value that is not a function, too many arguments to a Krasl function, unknown members of dict literals and Krasl class instances.",
+            "Also: names that are not declared, missing and unknown named arguments, unknown members of strings, lists and numbers."
+          ],
+          "description": "Type checks based on inferred types. They never replace running the program: Krasl is dynamically typed."
+        },
         "krasl.completion.snippets": {
           "type": "boolean",
           "default": true,
@@ -141,6 +162,36 @@
           "type": "boolean",
           "default": true,
           "description": "Inside embedded foreign code (py { }, ts> ..., lua`...`), forward completion, hover, signature help and go-to-definition to the extension that handles that language."
+        },
+        "krasl.completion.jsGlobals": {
+          "type": "boolean",
+          "default": true,
+          "description": "Offer JavaScript globals (Math, JSON, console, fetch, document, process, ...) in completion."
+        },
+        "krasl.inlayHints.types": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show inferred types after let/var names that have no annotation."
+        },
+        "krasl.inlayHints.parameterNames": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show parameter names before the arguments of calls."
+        },
+        "krasl.format.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable the Krasl formatter (indentation and trailing whitespace only; strings and embedded code are never changed)."
+        },
+        "krasl.codeLens.run": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a \"Run file\" code lens at the top of .krasl files."
+        },
+        "krasl.run.command": {
+          "type": "string",
+          "default": "",
+          "description": "Command used by \"Krasl: Run File\" (the file path is appended after `run`). Default: node_modules/.bin/krasl if installed, else npx."
         },
         "krasl.trace.server": {
           "type": "string",
@@ -157,9 +208,49 @@
     },
     "commands": [
       {
+        "command": "krasl.runFile",
+        "title": "Run File",
+        "category": "Krasl",
+        "icon": "$(play)"
+      },
+      {
         "command": "krasl.restartServer",
         "title": "Restart Language Server",
         "category": "Krasl"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "krasl.runFile",
+          "when": "resourceLangId == krasl",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "krasl.runFile",
+          "when": "editorLangId == krasl"
+        }
+      ]
+    },
+    "semanticTokenModifiers": [
+      {
+        "id": "foreign",
+        "description": "A name defined by embedded foreign code (py, r, lua, js, ts blocks)"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "krasl",
+        "scopes": {
+          "variable.foreign": [
+            "variable.other.foreign.krasl"
+          ],
+          "variable.readonly": [
+            "variable.other.constant.krasl"
+          ]
+        }
       }
     ]
   },

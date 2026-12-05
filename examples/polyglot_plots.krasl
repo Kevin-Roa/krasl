@@ -1,0 +1,225 @@
+# Polyglot plots: one greenhouse experiment, charts from Python and R, one report.
+#   Lua    grows 180 seedlings under three fertilizers (seeded RNG, so runs repeat)
+#   Python fits a normal curve per group and draws the histogram (numpy + matplotlib)
+#   R      runs an ANOVA and a regression and draws a boxplot and a fit with confidence bands
+#   Krasl  shares the data and palette with both, previews it in the terminal and writes an HTML report
+#
+#   krasl examples/polyglot_plots.krasl   → writes examples/plots_report.html
+
+# needs CPython with numpy + matplotlib and a local R, so it can't run in the browser:
+# playground: no
+
+use js "node:fs" as fs
+use js "node:path" {join as path_join, dirname, relative}
+use js "node:url" {fileURLToPath}
+
+# --- the experiment, defined once in Krasl and shared with every language ---
+let fertilizers = {control: 0.0, compost: 4.0, nitrogen: 9.0}     # true effect on height, cm
+let groups = keys(fertilizers)
+let effects = values(fertilizers)
+let palette = ["#257de0", "#f47230", "#00b894"]                   # one hue per group, same in Python and R
+let per_group = 60
+
+# --- Lua: simulate the plants ---
+lua {
+  local state = 0x9E3779B9
+  local function rand()                    -- xorshift32, uniform in [0, 1)
+    state = state ~ (state << 13) & 0xFFFFFFFF
+    state = state ~ (state >> 17)
+    state = state ~ (state << 5) & 0xFFFFFFFF
+    return state / 0x100000000
+  end
+  local function gauss()                   -- Box-Muller
+    return math.sqrt(-2 * math.log(1 - rand())) * math.cos(2 * math.pi * rand())
+  end
+
+  plants = {group = {}, sun = {}, height = {}}
+  for g = 1, #groups do
+    for _ = 1, per_group do
+      local sun = 4 + rand() * 6           -- hours of light per day
+      table.insert(plants.group, groups[g])
+      table.insert(plants.sun, sun)
+      table.insert(plants.height, 18 + effects[g] + 2.2 * sun + 3.5 * gauss())
+    end
+  end
+}
+
+let height = plants.height
+let sun = plants.sun
+let group = plants.group
+print("grew {len(height)} seedlings in {len(groups)} groups (Lua)\n")
+
+# --- Python: per-group normal fits + histogram ---
+py {
+  import io
+  import numpy as np
+  import matplotlib
+  matplotlib.use("Agg")
+  import matplotlib.pyplot as plt
+
+  plt.rcParams.update({"svg.fonttype": "none", "svg.hashsalt": "krasl", "font.size": 10,
+                       "axes.spines.top": False, "axes.spines.right": False})
+
+  h = np.asarray(height)
+  g = np.asarray(group)
+  fits = {name: {"mean": float(h[g == name].mean()), "sd": float(h[g == name].std(ddof=1))} for name in groups}
+  edges = np.histogram_bin_edges(h, bins=16)
+
+  def to_svg(fig):
+      buf = io.StringIO()
+      fig.savefig(buf, format="svg", bbox_inches="tight", metadata={"Date": None})
+      plt.close(fig)
+      return buf.getvalue()
+
+  fig, ax = plt.subplots(figsize=(7, 4))
+  xs = np.linspace(edges[0], edges[-1], 300)
+  width = edges[1] - edges[0]
+  ax.hist([h[g == name] for name in groups], bins=edges, color=palette, alpha=0.45, rwidth=0.9)   # side-by-side bars
+  for name, color in zip(groups, palette):
+      vals = h[g == name]
+      f = fits[name]
+      pdf = np.exp(-0.5 * ((xs - f["mean"]) / f["sd"]) ** 2) / (f["sd"] * np.sqrt(2 * np.pi))
+      ax.plot(xs, pdf * len(vals) * width, color=color, lw=2,
+              label=f"{name}: μ = {f['mean']:.1f}, σ = {f['sd']:.1f}")
+  ax.set_xlabel("height after 30 days (cm)")
+  ax.set_ylabel("plants")
+  ax.set_title("Height distribution with fitted normal curves", loc="left")
+  ax.grid(axis="y", color="0.9", lw=0.8)
+  ax.set_axisbelow(True)
+  ax.set_ylim(0, ax.get_ylim()[1] * 1.3)    # headroom for the legend
+  ax.legend(frameon=False, loc="upper left")
+  hist_svg = to_svg(fig)
+  hist_counts = np.histogram(h, bins=40)[0].tolist()     # finer bins for the terminal sparkline
+  hist_range = [float(edges[0]), float(edges[-1])]
+}
+
+# --- R: ANOVA + regression, boxplot + fit with confidence bands (base graphics) ---
+r {
+  df <- data.frame(height = height, sun = sun, group = factor(group, levels = groups))
+
+  to_svg <- function(draw, w = 7, h = 4.2) {
+    f <- tempfile(fileext = ".svg")
+    svg(f, width = w, height = h, bg = "white")
+    par(mar = c(4.2, 4.2, 2.6, 1), las = 1, bty = "l", cex.axis = 0.9, col.axis = "#444444")
+    draw()
+    dev.off()
+    out <- paste(readLines(f, warn = FALSE), collapse = "\n")
+    unlink(f)
+    out
+  }
+
+  aov_fit <- summary(aov(height ~ group, data = df))[[1]]
+  anova <- list(F = aov_fit[["F value"]][1], p = aov_fit[["Pr(>F)"]][1])
+
+  fit <- lm(height ~ sun + group, data = df)
+  model <- list(slope = unname(coef(fit)["sun"]), r2 = summary(fit)$r.squared,
+                effects = unname(coef(fit)[-(1:2)]))
+
+  box_svg <- to_svg(function() {
+    boxplot(height ~ group, data = df, col = adjustcolor(palette, 0.35), border = palette,
+            lwd = 1.5, xlab = "", ylab = "height (cm)", outpch = 16)
+    stripchart(height ~ group, data = df, vertical = TRUE, method = "jitter", jitter = 0.15,
+               pch = 16, cex = 0.55, col = adjustcolor(palette, 0.7), add = TRUE)
+    title(sprintf("By fertilizer  (ANOVA F = %.1f, p = %.1e)", anova$F, anova$p), adj = 0, font.main = 1)
+  })
+
+  fit_svg <- to_svg(function() {
+    plot(df$sun, df$height, pch = 16, cex = 0.6, col = adjustcolor(palette[df$group], 0.6),
+         xlab = "sunlight (hours/day)", ylab = "height (cm)")
+    grid(col = "#e5e5e5", lty = 1)
+    grid_x <- seq(min(df$sun), max(df$sun), length.out = 50)
+    for (i in seq_along(groups)) {
+      nd <- data.frame(sun = grid_x, group = factor(groups[i], levels = groups))
+      band <- predict(fit, nd, interval = "confidence")
+      polygon(c(grid_x, rev(grid_x)), c(band[, "lwr"], rev(band[, "upr"])),
+              col = adjustcolor(palette[i], 0.2), border = NA)
+      lines(grid_x, band[, "fit"], col = palette[i], lwd = 2)
+    }
+    legend("topleft", legend = groups, col = palette, lwd = 2, bty = "n")
+    title(sprintf("height ~ sun + group  (slope %.2f cm/h, R² = %.2f)", model$slope, model$r2),
+          adj = 0, font.main = 1)
+  })
+}
+
+# --- Krasl: terminal preview ---
+fn sparkline(counts) {
+  let ticks = "▁▂▃▄▅▆▇█"
+  let top = max(counts)
+  join([c == 0 ? " " : ticks[min(7, int(c / top * 8))] for c in counts], "")
+}
+
+fn range_bar(mean, sd, lo, hi, width = 40) {
+  let at = (v) => clamp(int((v - lo) / (hi - lo) * (width - 1)), 0, width - 1)
+  let cells = [" "] * width
+  let [a, b, m] = [at(mean - sd), at(mean + sd), at(mean)]
+  for i in a..=b { cells[i] = "─" }
+  cells[a] = "├"; cells[b] = "┤"; cells[m] = "●"
+  join(cells, "")
+}
+
+# both rows share one axis: hist_range, from Python's histogram
+print("all plants  {hist_range[0]:.0f} cm{'':<30}{hist_range[1]:.0f} cm")
+print("{'':<12}{sparkline(hist_counts)}")
+for name in groups {
+  let f = fits[name]
+  print("  {name:<10}{range_bar(f.mean, f.sd, hist_range[0], hist_range[1])}  {f.mean:.1f} ± {f.sd:.1f}")
+}
+print()
+print("Python  normal fits     " + join(["{n} μ={fits[n].mean:.1f}" for n in groups], ", "))
+print("R       ANOVA           F = {anova.F:.1f}, p = {anova.p:.1e}")
+print("R       sun slope       {model.slope:.2f} cm per hour (true 2.20), R² = {model.r2:.2f}")
+print("R       vs control      " + join(["{groups[i + 1]} {e:+.1f} cm (true {effects[i + 1]:+.1f})" for i, e in model.effects], ", "))
+
+# --- Krasl: render the report ---
+let charts = [
+  {name: "height-distribution", title: "Distribution and normal fits", by: "Python · matplotlib", svg: hist_svg},
+  {name: "by-fertilizer", title: "Height by fertilizer", by: "R · boxplot + ANOVA", svg: box_svg},
+  {name: "sunlight-regression", title: "Sunlight regression with 95% confidence bands", by: "R · lm + predict", svg: fit_svg},
+]
+
+let data_uri = (svg) => "data:image/svg+xml;base64," + js`Buffer.from(svg, "utf8").toString("base64")`
+let figures = join([
+  """
+  <figure>
+    <figcaption><b>{c.title}</b><span>{c.by}</span></figcaption>
+    <img src="{data_uri(c.svg)}" alt="{c.title}">
+  </figure>
+  """ for c in charts], "\n")
+let stat = (label, value) => "<div><b>{value}</b>{label}</div>"
+let html = """html
+  <!doctype html>
+  <html lang="en"><head><meta charset="utf-8"><title>Greenhouse report</title>
+  <style>
+    body \{ font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; padding: 32px 16px; max-width: 960px; color: #191919; background: #f6f6f4; }
+    .stats \{ display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 16px 0 24px; }
+    .stats b \{ display: block; font-size: 22px; }
+    .stats div \{ color: #666; font-size: 13px; }
+    figure \{ margin: 0 0 20px; background: #fff; border: 1px solid #e5e5e5; border-radius: 10px; padding: 16px; }
+    figcaption \{ display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+    figcaption span \{ color: #666; font-size: 13px; }
+    img \{ width: 100%; height: auto; display: block; }
+  </style></head><body>
+  <h1>Greenhouse experiment</h1>
+  <p>{len(height)} seedlings simulated in Lua, charted by Python and R, assembled by Krasl.</p>
+  <div class="stats">
+    {stat("ANOVA p-value (R)", "{anova.p:.1e}")}
+    {stat("cm per hour of sun (R)", "{model.slope:.2f}")}
+    {stat("model R² (R)", "{model.r2:.2f}")}
+    {stat("nitrogen mean (Python)", "{fits.nitrogen.mean:.1f} cm")}
+  </div>
+  {figures}
+  </body></html>
+  """
+
+let here = dirname(fileURLToPath(js`import.meta.url`))
+let out = path_join(here, "plots_report.html")
+fs.writeFileSync(out, html)
+
+# the docs site sets this to collect the charts for its gallery
+let artifacts = env.KRASL_EXAMPLE_ARTIFACTS
+if artifacts {
+  fs.mkdirSync(artifacts, {recursive: true})
+  for i, c in charts { fs.writeFileSync(path_join(artifacts, "{i + 1}-{c.name}.svg"), c.svg) }
+}
+
+print("\nwrote {relative(js`process.cwd()`, out)} ({len(html) // 1024} KB, {len(charts)} charts)")

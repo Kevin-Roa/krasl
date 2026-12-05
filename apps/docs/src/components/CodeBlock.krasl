@@ -2,14 +2,15 @@ use "../lib/markdown" {code_html}
 use "../lib/highlight" {useHighlighter}
 
 # A highlighted code block (the same markup the docs use, including Copy and Try it)
-export fn CodeBlock({code, lang = "krasl"}) {
+export fn CodeBlock({code, lang = "krasl", runnable = nil}: CodeBlockProps) -> Element {
   useHighlighter()   # re-render with colors once Shiki has loaded
-  let html = code_html(code.trim(), lang)
+  let html = code_html(code.trim(), lang, runnable)
   jsx { <div dangerouslySetInnerHTML={{ __html: html }} /> }
 }
 
-export fn LangPill({lang}) {
-  let names = {krasl: "Krasl", py: "Python", r: "R", lua: "Lua", js: "JavaScript", ts: "TypeScript", jsx: "JSX"}
+let LANG_NAMES: dict[Lang, str] = {krasl: "Krasl", py: "Python", r: "R", lua: "Lua", js: "JavaScript", ts: "TypeScript", jsx: "JSX"}
+
+export fn LangPill({lang}: LangPillProps) -> Element {
   let color = lang == "jsx" ? "js" : lang
-  jsx { <span className="pill"><i style={{ background: `var(--lang-${color})` }} />{names[lang] ?? lang}</span> }
+  jsx { <span className="pill"><i style={{ background: `var(--lang-${color})` }} />{LANG_NAMES[lang] ?? lang}</span> }
 }

@@ -27,3 +27,15 @@ export interface EmbeddedDocument {
    */
   lines: Array<[number, number] | null>;
 }
+
+/** `krasl/fileInfo`: facts about a document for the status bar. */
+export const FileInfoRequest = 'krasl/fileInfo';
+
+export interface FileInfo {
+  /** embedded / imported foreign languages used by the file (py, r, lua, js, ts, jsx, tsx) */
+  languages: string[];
+  /** number of declarations */
+  declarations: number;
+  /** .krasl files indexed in the workspace */
+  workspaceFiles: number;
+}

@@ -1,5 +1,5 @@
 # Programs offered in the playground's example menu. All of them run entirely in the browser.
-export let EXAMPLES = [
+export let EXAMPLES: list[PlaygroundExample] = [
   {name: "Hello, every language", code: '''
 # Every language in one file. The first Python or R run downloads its runtime (a few MB).
 use js "react-dom/server" {renderToStaticMarkup}

@@ -196,3 +196,8 @@ test('foreign block line0 points at the first code line, not the opening brace',
   assert.ok(m, 'ForeignStmt with line0 found');
   assert.equal(Number(m[1] || m[2]), 3);
 });
+
+test('definedNames: a # inside a Python string is not a comment', () => {
+  const code = 'ax.grid(color="#e5e5e5")\nlabel = "a # b"  # real comment\ny = 2';
+  assert.deepEqual(definedNames('py', code), ['label', 'y']);
+});

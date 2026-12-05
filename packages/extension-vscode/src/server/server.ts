@@ -1,40 +1,89 @@
-// Krasl language server: diagnostics from the real compiler, plus completion, hover,
-// go-to-definition, document symbols and signature help from a forgiving token-level analysis.
+// Krasl language server.
+//
+// - diagnostics: compile errors from the real compiler, unused declarations, conservative type checks
+// - completion (names, members of inferred types, JS globals, `use` paths), hover with types,
+//   signature help, inlay hints
+// - definition, references, rename, highlights, call hierarchy, document / workspace symbols
+// - semantic tokens, folding, selection ranges, document links, formatting, code actions, code lens
+//
+// Everything except diagnostics-from-the-compiler runs on a forgiving token-level analysis
+// (analyzer.ts) with on-demand type inference (types.ts), so it keeps working on half-typed code.
 import {
-  createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind,
-  type InitializeParams, type InitializeResult, type Diagnostic, DiagnosticSeverity,
+  createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind, ResponseError, ErrorCodes,
+  type InitializeParams, type InitializeResult, type Diagnostic, DiagnosticSeverity, DiagnosticTag,
   type CompletionItem, CompletionItemKind, InsertTextFormat, type Hover, MarkupKind,
   type Location, type DocumentSymbol, SymbolKind, type SignatureHelp, type SignatureInformation,
-  type ParameterInformation, type Range,
+  type ParameterInformation, type Range, type TextEdit, type WorkspaceEdit, DocumentHighlightKind,
+  type DocumentHighlight, type SelectionRange, type FoldingRange, type CodeAction, CodeActionKind,
+  type InlayHint, InlayHintKind, type CallHierarchyItem, type SymbolInformation, type DocumentLink, type CodeLens,
+  FileChangeType,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { compile } from '@krasl/krasl/compiler';
 import { KEYWORDS } from 'krasl-lexer';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   type Analysis, type Sym, type SymKind, analyze, offsetAt, positionAt, visibleSymbols, resolve,
-  regionAt, inString, inComment, wordAt, classMembers, enclosingClassAt, callContext, tokenAt,
+  regionAt, inString, inComment, wordAt, callContext, tokenAt, tokenIndexBefore, chainStartIn,
+  symbolAt,
 } from './analyzer';
 import { BUILTINS, KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc, type BuiltinDoc } from './builtins';
 import { buildEmbeddedDocument } from './embedded';
-import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument } from '../shared/protocol';
+import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo } from '../shared/protocol';
+import { type Type, inferFor, setInferHost, show, callableParams, jsGlobalType, type MemberInfo } from './types';
+import { jsGlobal, jsGlobalNames } from './jsglobals';
+import { Workspace, uriToPath, pathToUri, resolveUseFile, samePath, isKraslFile } from './workspace';
+import { Navigator, type Doc, type Target, ownerClass } from './navigation';
+import { semanticTokens, foldingRanges, selectionChain, TOKEN_TYPES, TOKEN_MODIFIERS } from './structure';
+import { formatEdits } from './format';
+import {
+  unusedIssues, typeIssues, inlayHints, fixLetReassign, unusedFixes, addImportAction, concatToInterpolation,
+  undefinedRefAt, calleeType, type CheckMode, type Issue, type Action,
+} from './checks';
+import { SNIPPETS } from './snippets';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
 
+// ------------------------------------------------------------------ settings
+
 interface Settings {
-  diagnostics: { enable: boolean; delay: number };
-  completion: { snippets: boolean };
+  diagnostics: { enable: boolean; delay: number; unused: boolean };
+  completion: { snippets: boolean; jsGlobals: boolean };
+  typeCheck: CheckMode;
+  inlayHints: { types: boolean; parameterNames: boolean };
+  format: { enable: boolean };
+  codeLens: { run: boolean };
 }
-const defaults: Settings = { diagnostics: { enable: true, delay: 250 }, completion: { snippets: true } };
+const defaults: Settings = {
+  diagnostics: { enable: true, delay: 250, unused: true },
+  completion: { snippets: true, jsGlobals: true },
+  typeCheck: 'basic',
+  inlayHints: { types: true, parameterNames: true },
+  format: { enable: true },
+  codeLens: { run: true },
+};
 let settings: Settings = defaults;
 let canPullConfig = false;
 
-// ------------------------------------------------------------------ analysis cache
+function mergeSettings(s: Partial<Settings> | undefined): Settings {
+  const tc = s?.typeCheck;
+  return {
+    diagnostics: { ...defaults.diagnostics, ...(s?.diagnostics ?? {}) },
+    completion: { ...defaults.completion, ...(s?.completion ?? {}) },
+    typeCheck: tc === 'off' || tc === 'basic' || tc === 'strict' ? tc : defaults.typeCheck,
+    inlayHints: { ...defaults.inlayHints, ...(s?.inlayHints ?? {}) },
+    format: { ...defaults.format, ...(s?.format ?? {}) },
+    codeLens: { ...defaults.codeLens, ...(s?.codeLens ?? {}) },
+  };
+}
+
+// ------------------------------------------------------------------ documents, workspace
 
 const cache = new Map<string, { version: number; analysis: Analysis }>();
+const analysisFile = new WeakMap<Analysis, string>();
+const ws = new Workspace();
 
 function analysisFor(doc: TextDocument): Analysis {
   const hit = cache.get(doc.uri);
@@ -50,53 +99,52 @@ function analysisFor(doc: TextDocument): Analysis {
   return analysis;
 }
 
-function uriToPath(uri: string): string | null {
-  try { return uri.startsWith('file:') ? fileURLToPath(uri) : null; } catch { return null; }
+function openDocForFile(file: string): TextDocument | undefined {
+  return documents.all().find((d) => { const p = uriToPath(d.uri); return !!p && samePath(p, file); });
 }
 
-/** Analysis of another .krasl file (an open document if there is one, else read from disk). */
-const fileCache = new Map<string, { mtime: number; analysis: Analysis }>();
-function analysisForFile(file: string): Analysis | null {
-  const uri = pathToFileURL(file).toString();
-  const open = documents.all().find((d) => uriToPath(d.uri) === file || d.uri === uri);
-  if (open) return analysisFor(open);
-  try {
-    const st = fs.statSync(file);
-    const hit = fileCache.get(file);
-    if (hit && hit.mtime === st.mtimeMs) return hit.analysis;
-    const analysis = analyze(fs.readFileSync(file, 'utf8'));
-    fileCache.set(file, { mtime: st.mtimeMs, analysis });
-    return analysis;
-  } catch {
-    return null;
-  }
+function docOf(td: TextDocument): Doc {
+  const file = uriToPath(td.uri);
+  const a = analysisFor(td);
+  if (file) analysisFile.set(a, file);
+  return { uri: td.uri, file, a };
 }
 
-/** File a `use` spec points to, if it is a relative path that exists. */
-function resolveUseFile(fromUri: string, lang: string, spec: string): string | null {
-  const from = uriToPath(fromUri);
-  if (!from || !/^\.{1,2}[/\\]/.test(spec)) return null;
-  const base = path.resolve(path.dirname(from), spec);
-  const exts: Record<string, string[]> = {
-    krasl: ['', '.krasl', '.kr'], py: ['', '.py'], r: ['', '.R', '.r'], lua: ['', '.lua'],
-    js: ['', '.js', '.mjs', '.jsx', '/index.js'], ts: ['', '.ts', '.tsx', '/index.ts'],
-  };
-  for (const ext of exts[lang] ?? ['']) {
-    const f = base + ext;
-    try { if (fs.statSync(f).isFile()) return f; } catch { /* next */ }
-  }
-  return null;
+function docForFile(file: string): Doc | null {
+  const open = openDocForFile(file);
+  if (open) return docOf(open);
+  const a = ws.analysis(file);
+  if (!a) return null;
+  analysisFile.set(a, file);
+  return { uri: pathToUri(file), file, a };
 }
+
+ws.openAnalysis = (file) => { const d = openDocForFile(file); return d ? analysisFor(d) : null; };
+const nav = new Navigator(ws, docForFile);
+
+setInferHost({
+  followImport(a, sym) {
+    const file = analysisFile.get(a) ?? null;
+    if (!sym.use || sym.use.lang !== 'krasl') return null;
+    const target = resolveUseFile(file, 'krasl', sym.use.spec);
+    if (!target) return null;
+    const d = docForFile(target);
+    if (!d) return null;
+    if (sym.use.name === null) return { analysis: d.a, sym: null, file: target };
+    const s = d.a.root.symbols.find((x) => x.name === sym.use!.name && x.exported) ?? d.a.root.symbols.find((x) => x.name === sym.use!.name);
+    return s ? { analysis: d.a, sym: s, file: target } : null;
+  },
+});
 
 // ------------------------------------------------------------------ helpers
 
 function range(a: Analysis, s: number, e: number): Range {
   return { start: positionAt(a, s), end: positionAt(a, e) };
 }
-
 function lineOf(a: Analysis, sym: Sym): number {
   return positionAt(a, sym.start).line + 1;
 }
+const md = (value: string) => ({ kind: MarkupKind.Markdown, value });
 
 const COMPLETION_KIND: Record<SymKind, CompletionItemKind> = {
   variable: CompletionItemKind.Variable, constant: CompletionItemKind.Constant,
@@ -113,57 +161,77 @@ const KIND_LABEL: Record<SymKind, string> = {
   variable: 'variable', constant: 'constant', function: 'function', class: 'class', method: 'method',
   field: 'field', property: 'property', parameter: 'parameter', import: 'import', foreign: 'foreign name',
 };
+const LANG_NAMES: Record<string, string> = { py: 'Python', r: 'R', lua: 'Lua', js: 'JavaScript', ts: 'TypeScript', krasl: 'Krasl' };
+
+/** One-line declaration with its type: `let total: int`, `fn add(a, b) -> int`. */
+function declLabel(a: Analysis, sym: Sym): string {
+  const inf = inferFor(a);
+  const ty = (() => { try { return show(inf.typeOfSym(sym)); } catch { return 'unknown'; } })();
+  const owner = ownerClass(a, sym);
+  switch (sym.kind) {
+    case 'constant': return `let ${sym.name}: ${ty}`;
+    case 'variable':
+      if (sym.iter) return `(loop) ${sym.name}: ${ty}`;
+      if (sym.catchVar) return `(catch) ${sym.name}: ${ty}`;
+      if (sym.matchSubject) return `(match) ${sym.name}: ${ty}`;
+      return `var ${sym.name}: ${ty}`;
+    case 'parameter': return `(parameter) ${sym.name}: ${ty}`;
+    case 'field': return `(field) ${owner ? owner.name + '.' : ''}${sym.name}: ${ty}`;
+    case 'property': return `(property) ${owner ? owner.name + '.' : ''}${sym.name}: ${show(inf.returnType(sym))}`;
+    case 'function': case 'method': {
+      if (sym.annotation) return sym.detail;
+      let ret = 'unknown';
+      try { ret = show(inf.returnType(sym)); } catch { /* keep unknown */ }
+      return ret !== 'unknown' && !/->/.test(sym.detail) ? `${sym.detail.replace(/ (py|r|lua|js|ts|jsx|tsx) \{ … \}$/, '')} -> ${ret}` : sym.detail;
+    }
+    case 'import': return ty !== 'unknown' && sym.use?.name ? `${sym.detail}\n${sym.name}: ${ty}` : sym.detail;
+    case 'foreign': return `(${sym.lang}) ${sym.name}: ${ty}`;
+    default: return sym.detail;
+  }
+}
 
 function symMarkdown(a: Analysis, sym: Sym, where = ''): string {
-  const parts = ['```krasl\n' + sym.detail + '\n```'];
   let info = `*${KIND_LABEL[sym.kind]}*`;
-  if (sym.kind === 'foreign') info += ` defined in embedded ${sym.lang === 'py' ? 'Python' : sym.lang === 'r' ? 'R' : sym.lang === 'lua' ? 'Lua' : sym.lang === 'ts' ? 'TypeScript' : 'JavaScript'} code`;
+  if (sym.kind === 'foreign') info += ` defined in embedded ${LANG_NAMES[sym.lang ?? 'py'] ?? sym.lang} code`;
   info += ` — line ${lineOf(a, sym)}${where}`;
-  parts.push(info);
-  return parts.join('\n\n');
+  return '```krasl\n' + declLabel(a, sym) + '\n```\n\n' + info;
 }
 
 function builtinMarkdown(b: BuiltinDoc): string {
   return '```krasl\n' + b.sig + '\n```\n\n' + b.doc + `\n\n*Krasl prelude${b.value ? ' value' : ''}*`;
 }
 
-/** The identifier before a `.` that precedes `start` (for `obj.member`), if any. */
-function memberObject(a: Analysis, start: number): string | null {
+function memberMarkdown(m: MemberInfo, where?: string): string {
+  let ty = '';
+  try { ty = show(m.type()); } catch { ty = ''; }
+  const head = m.kind === 'field' || m.kind === 'property' ? `(${m.kind}) ${m.name}: ${ty}` : (m.sym && m.a ? declLabel(m.a, m.sym) : m.detail);
+  return '```krasl\n' + head + '\n```' + (m.doc ? `\n\n${m.doc}` : '') + (where ? `\n\n${where}` : '');
+}
+
+function jsGlobalMarkdown(name: string): string | null {
+  const g = jsGlobal(name);
+  if (!g) return null;
+  const t = jsGlobalType(name);
+  const head = g.f ? `${name}${g.f[0]}` : `${name}: ${t ? show(t) : g.t}`;
+  const origin = g.o === 'dom' ? 'browser global' : g.o === 'node' ? 'Node.js global' : 'JavaScript global';
+  return '```ts\n' + head + '\n```' + (g.d ? `\n\n${g.d}` : '') + `\n\n*${origin}*`;
+}
+
+/** For `obj.name` at `start`: the receiver range, or null if `start` is not after a dot. */
+function receiverBefore(a: Analysis, start: number): { objStart: number } | null {
   let k = start - 1;
   while (k >= 0 && (a.src[k] === ' ' || a.src[k] === '\t')) k--;
   if (a.src[k] !== '.' || a.src[k - 1] === '.') return null;
-  if (a.src[k - 1] === '?') k--;
-  k--;
-  while (k >= 0 && (a.src[k] === ' ' || a.src[k] === '\t')) k--;
-  const w = wordAt(a, k);
-  return w ? w.word : (a.src[k] === ')' || a.src[k] === ']' || a.src[k] === '"' ? '' : null);
+  const dotTok = tokenIndexBefore(a, k + 1);
+  if (dotTok < 1) return null;
+  let j = dotTok - 1;
+  if (a.tokens[dotTok].t !== 'op') return null;
+  return { objStart: chainStartIn(a.tokens, j) };
 }
 
-/** Members reachable from `obj.`: class members for `self` / class names, exports for Krasl modules. */
-function membersOf(a: Analysis, uri: string, obj: string, off: number): { members: Sym[]; analysis: Analysis; file?: string } | null {
-  if (obj === 'self') {
-    const cls = enclosingClassAt(a, off);
-    return cls ? { members: classMembers(a, cls), analysis: a } : null;
-  }
-  const sym = resolve(a, obj, off);
-  if (!sym) return null;
-  if (sym.kind === 'class') return { members: classMembers(a, sym).filter((m) => m.isStatic), analysis: a };
-  if (sym.kind === 'import' && sym.use && sym.use.lang === 'krasl' && sym.use.name === null) {
-    const file = resolveUseFile(uri, 'krasl', sym.use.spec);
-    const other = file ? analysisForFile(file) : null;
-    if (other && file) return { members: other.root.symbols.filter((s) => s.exported), analysis: other, file };
-  }
-  return null;
-}
-
-/** Follow an import of a Krasl module to the exported declaration in that file. */
-function followImport(uri: string, sym: Sym): { sym: Sym; analysis: Analysis; file: string } | null {
-  if (!sym.use || sym.use.lang !== 'krasl' || sym.use.name === null) return null;
-  const file = resolveUseFile(uri, 'krasl', sym.use.spec);
-  const other = file ? analysisForFile(file) : null;
-  if (!other || !file) return null;
-  const target = other.root.symbols.find((s) => s.name === sym.use!.name && s.exported) ?? other.root.symbols.find((s) => s.name === sym.use!.name);
-  return target ? { sym: target, analysis: other, file } : null;
+function membersAt(a: Analysis, objStart: number, memberStart: number): MemberInfo[] {
+  const inf = inferFor(a);
+  return inf.members(inf.receiverType(objStart, memberStart));
 }
 
 // ------------------------------------------------------------------ lifecycle
@@ -172,25 +240,36 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
   canPullConfig = !!params.capabilities.workspace?.configuration;
   const init = params.initializationOptions as Partial<Settings> | undefined;
   if (init) settings = mergeSettings(init);
+  const roots: string[] = [];
+  for (const f of params.workspaceFolders ?? []) { const p = uriToPath(f.uri); if (p) roots.push(p); }
+  if (!roots.length && params.rootUri) { const p = uriToPath(params.rootUri); if (p) roots.push(p); }
+  ws.setRoots(roots);
   return {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
-      completionProvider: { triggerCharacters: ['.'], resolveProvider: false },
+      completionProvider: { triggerCharacters: ['.', '"', '/'], resolveProvider: false },
       hoverProvider: true,
       definitionProvider: true,
+      referencesProvider: true,
+      documentHighlightProvider: true,
+      renameProvider: { prepareProvider: true },
       documentSymbolProvider: true,
+      workspaceSymbolProvider: true,
       signatureHelpProvider: { triggerCharacters: ['(', ','], retriggerCharacters: [','] },
+      semanticTokensProvider: { legend: { tokenTypes: [...TOKEN_TYPES], tokenModifiers: [...TOKEN_MODIFIERS] }, full: true },
+      foldingRangeProvider: true,
+      selectionRangeProvider: true,
+      codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, CodeActionKind.RefactorRewrite] },
+      documentLinkProvider: { resolveProvider: false },
+      documentFormattingProvider: true,
+      codeLensProvider: { resolveProvider: false },
+      inlayHintProvider: true,
+      callHierarchyProvider: true,
+      workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
     },
-    serverInfo: { name: 'krasl-language-server', version: '0.1.0' },
+    serverInfo: { name: 'krasl-language-server', version: '0.2.0' },
   };
 });
-
-function mergeSettings(s: Partial<Settings> | undefined): Settings {
-  return {
-    diagnostics: { ...defaults.diagnostics, ...(s?.diagnostics ?? {}) },
-    completion: { ...defaults.completion, ...(s?.completion ?? {}) },
-  };
-}
 
 async function refreshSettings(): Promise<void> {
   if (!canPullConfig) return;
@@ -199,10 +278,27 @@ async function refreshSettings(): Promise<void> {
   } catch { /* keep the previous settings */ }
 }
 
-connection.onInitialized(() => { void refreshSettings(); });
+connection.onInitialized(() => {
+  void refreshSettings();
+  try {
+    connection.workspace.onDidChangeWorkspaceFolders((e) => {
+      const roots = ws.roots.filter((r) => !e.removed.some((f) => { const p = uriToPath(f.uri); return p && samePath(p, r); }));
+      for (const f of e.added) { const p = uriToPath(f.uri); if (p) roots.push(p); }
+      ws.setRoots(roots);
+    });
+  } catch { /* client without workspace folder support */ }
+});
 connection.onDidChangeConfiguration(async (change) => {
   if (canPullConfig) await refreshSettings();
   else settings = mergeSettings((change.settings as { krasl?: Partial<Settings> } | undefined)?.krasl);
+  for (const d of documents.all()) scheduleValidation(d);
+  try { connection.languages.inlayHint.refresh(); } catch { /* optional */ }
+});
+connection.onDidChangeWatchedFiles((e) => {
+  for (const c of e.changes) {
+    const p = uriToPath(c.uri);
+    if (p && isKraslFile(p)) ws.changed(p, c.type === FileChangeType.Deleted);
+  }
   for (const d of documents.all()) scheduleValidation(d);
 });
 
@@ -216,7 +312,7 @@ function scheduleValidation(doc: TextDocument): void {
   timers.set(doc.uri, setTimeout(() => { timers.delete(doc.uri); validate(doc); }, Math.max(0, settings.diagnostics.delay)));
 }
 
-function diagnose(text: string, file: string, a: Analysis): Diagnostic[] {
+function compileDiagnostics(text: string, file: string, a: Analysis): Diagnostic[] {
   try {
     compile(text, { file });
     return [];
@@ -229,17 +325,15 @@ function diagnose(text: string, file: string, a: Analysis): Diagnostic[] {
       const ch = Math.max(0, (e.col ?? 1) - 1);
       const off = offsetAt(a, line, ch);
       const tok = tokenAt(a, off);
-      let end = tok && tok.t !== 'eof' ? Math.min(tok.e, a.lineStarts[line + 1] ? a.lineStarts[line + 1] - 1 : a.src.length) : off + 1;
-      if (end <= off) end = off + 1;
       const lineEnd = line + 1 < a.lineStarts.length ? a.lineStarts[line + 1] - 1 : a.src.length;
+      let end = tok && tok.t !== 'eof' ? Math.min(tok.e, lineEnd) : off + 1;
+      if (end <= off) end = off + 1;
       return [{
         severity: DiagnosticSeverity.Error,
         range: { start: positionAt(a, Math.min(off, lineEnd)), end: positionAt(a, Math.min(Math.max(end, off), Math.max(lineEnd, off))) },
-        message,
-        source: 'krasl',
+        message, source: 'krasl', code: /cannot reassign/.test(message) ? 'let-reassign' : undefined,
       }];
     }
-    // errors without a position (e.g. from the TypeScript/JSX transform of an embedded block)
     return [{
       severity: DiagnosticSeverity.Error,
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
@@ -249,19 +343,35 @@ function diagnose(text: string, file: string, a: Analysis): Diagnostic[] {
   }
 }
 
+function issueToDiagnostic(a: Analysis, i: Issue): Diagnostic {
+  const severity = { error: DiagnosticSeverity.Error, warning: DiagnosticSeverity.Warning, info: DiagnosticSeverity.Information, hint: DiagnosticSeverity.Hint }[i.severity];
+  return {
+    severity, range: range(a, i.start, i.end), message: i.message, source: 'krasl', code: i.code,
+    tags: i.unnecessary ? [DiagnosticTag.Unnecessary] : undefined,
+    data: i.symStart !== undefined ? { symStart: i.symStart } : undefined,
+  };
+}
+
+function allDiagnostics(doc: TextDocument): Diagnostic[] {
+  const d = docOf(doc);
+  const out = compileDiagnostics(doc.getText(), d.file ?? doc.uri, d.a);
+  try { if (settings.diagnostics.unused) for (const i of unusedIssues(d.a)) out.push(issueToDiagnostic(d.a, i)); } catch (e) { connection.console.error(`krasl: unused check failed: ${(e as Error).stack ?? e}`); }
+  try { for (const i of typeIssues(d.a, settings.typeCheck)) out.push(issueToDiagnostic(d.a, i)); } catch (e) { connection.console.error(`krasl: type check failed: ${(e as Error).stack ?? e}`); }
+  return out;
+}
+
 function validate(doc: TextDocument): void {
   if (!documents.get(doc.uri)) return;
   if (!settings.diagnostics.enable) { void connection.sendDiagnostics({ uri: doc.uri, diagnostics: [] }); return; }
-  const a = analysisFor(doc);
-  const file = uriToPath(doc.uri) ?? doc.uri;
-  const diagnostics = diagnose(doc.getText(), file, a);
-  void connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics });
+  void connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics: allDiagnostics(doc) });
 }
 
-documents.onDidOpen((e) => validate(e.document));
+documents.onDidOpen((e) => { const p = uriToPath(e.document.uri); if (p) ws.addFile(p); validate(e.document); });
 documents.onDidChangeContent((e) => scheduleValidation(e.document));
 documents.onDidClose((e) => {
   cache.delete(e.document.uri);
+  const p = uriToPath(e.document.uri);
+  if (p) ws.changed(p, false);
   const t = timers.get(e.document.uri);
   if (t) clearTimeout(t);
   void connection.sendDiagnostics({ uri: e.document.uri, diagnostics: [] });
@@ -269,75 +379,113 @@ documents.onDidClose((e) => {
 
 // ------------------------------------------------------------------ completion
 
-const SNIPPETS: Array<[string, string, string]> = [
-  ['fn', 'fn ${1:name}(${2:params}) {\n\t$0\n}', 'function'],
-  ['fn=>', 'fn ${1:name}(${2:params}) => ${0:expr}', 'function with an expression body'],
-  ['async fn', 'async fn ${1:name}(${2:params}) {\n\t$0\n}', 'async function'],
-  ['if', 'if ${1:cond} {\n\t$0\n}', 'if statement'],
-  ['ifelse', 'if ${1:cond} {\n\t$2\n} else {\n\t$0\n}', 'if / else'],
-  ['elif', 'elif ${1:cond} {\n\t$0\n}', 'else-if branch'],
-  ['for', 'for ${1:x} in ${2:xs} {\n\t$0\n}', 'for loop'],
-  ['fori', 'for ${1:i}, ${2:x} in ${3:xs} {\n\t$0\n}', 'for loop with index'],
-  ['forrange', 'for ${1:i} in ${2:0}..${3:n} {\n\t$0\n}', 'counting loop'],
-  ['while', 'while ${1:cond} {\n\t$0\n}', 'while loop'],
-  ['loop', 'loop {\n\t$0\n}', 'infinite loop'],
-  ['match', 'match ${1:value} {\n\t${2:pattern} => ${3:result}\n\t_ => ${0:other}\n}', 'pattern match'],
-  ['try', 'try {\n\t$1\n} catch ${2:e} {\n\t$0\n}', 'try / catch'],
-  ['class', 'class ${1:Name} {\n\tinit(${2:self.value}) {}\n\n\tfn ${3:method}() {\n\t\t$0\n\t}\n}', 'class'],
-  ['use', 'use "${1:./module}" { ${0:names} }', 'import from a Krasl module'],
-  ['use py', 'use py ${1:numpy} as ${0:np}', 'import a Python package'],
-  ['use js', 'use js "${1:package}" as ${0:name}', 'import an npm package'],
-  ['defer', 'defer { $0 }', 'run when the function exits'],
-  ['do', 'do {\n\t$0\n}', 'block expression'],
-  ['py{', 'py {\n\t$0\n}', 'Python block'],
-  ['py>', 'py> $0', 'Python line'],
-  ['r{', 'r {\n\t$0\n}', 'R block'],
-  ['lua{', 'lua {\n\t$0\n}', 'Lua block'],
-  ['js{', 'js {\n\t$0\n}', 'JavaScript block'],
-  ['ts{', 'ts {\n\t$0\n}', 'TypeScript block'],
-  ['jsx{', 'jsx {\n\t$0\n}', 'JSX block'],
-  ['fnpy', 'fn ${1:name}(${2:params}) py {\n\t$0\n}', 'function with a Python body'],
-  ['"""sql', '"""sql\n${0}\n"""', 'SQL string (language-tagged)'],
-];
-
 function symbolItem(a: Analysis, s: Sym, sortPrefix: string): CompletionItem {
+  let detail = s.detail;
+  try { detail = declLabel(a, s).split('\n').pop() ?? s.detail; } catch { /* keep the plain detail */ }
   return {
     label: s.name,
     kind: COMPLETION_KIND[s.kind],
-    detail: s.detail,
-    documentation: { kind: MarkupKind.Markdown, value: `*${KIND_LABEL[s.kind]}* — line ${lineOf(a, s)}` },
+    detail,
+    documentation: md(`*${KIND_LABEL[s.kind]}* — line ${lineOf(a, s)}`),
     sortText: sortPrefix + s.name,
   };
 }
 
+function memberItem(m: MemberInfo, sortPrefix: string): CompletionItem {
+  return {
+    label: m.name,
+    kind: m.kind === 'method' ? CompletionItemKind.Method : m.kind === 'property' ? CompletionItemKind.Property : CompletionItemKind.Field,
+    detail: m.detail,
+    documentation: m.doc ? md(m.doc) : undefined,
+    sortText: sortPrefix + m.name,
+  };
+}
+
+const NODE_BUILTINS = ['fs', 'fs/promises', 'path', 'os', 'url', 'http', 'https', 'crypto', 'child_process', 'events', 'stream', 'util', 'zlib', 'readline', 'worker_threads', 'process', 'buffer', 'timers/promises', 'net', 'assert', 'module'];
+
+/** Completion inside the string of a `use` statement: files relative to the document, npm packages. */
+function usePathCompletions(doc: Doc, lineText: string, position: { line: number; character: number }): CompletionItem[] | null {
+  const m = /^\s*use\s+(?:(py|python|r|lua|js|javascript|ts|typescript)\s+)?(["'])([^"']*)$/.exec(lineText);
+  if (!m) return null;
+  const lang = { python: 'py', javascript: 'js', typescript: 'ts' }[m[1] ?? ''] ?? m[1] ?? 'krasl';
+  const typed = m[3];
+  const replace: Range = { start: { line: position.line, character: position.character - typed.length }, end: position };
+  const items: CompletionItem[] = [];
+  if (typed.startsWith('.') || typed.startsWith('/') || !doc.file) {
+    if (!doc.file) return [];
+    const dirPart = typed.includes('/') ? typed.slice(0, typed.lastIndexOf('/') + 1) : '';
+    const dir = path.resolve(path.dirname(doc.file), dirPart || '.');
+    const exts: Record<string, RegExp> = { krasl: /\.(krasl|kr)$/, py: /\.py$/, r: /\.[rR]$/, lua: /\.lua$/, js: /\.(m?js|cjs|jsx|json)$/, ts: /\.(m?ts|tsx)$/ };
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+    const prefix = dirPart || './';
+    if (!dirPart && typed.startsWith('..')) items.push({ label: '../', kind: CompletionItemKind.Folder, textEdit: { range: replace, newText: '../' }, command: { title: 'next', command: 'editor.action.triggerSuggest' } });
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+      if (e.isDirectory()) {
+        items.push({ label: e.name + '/', kind: CompletionItemKind.Folder, sortText: '0' + e.name, textEdit: { range: replace, newText: prefix + e.name + '/' }, command: { title: 'next', command: 'editor.action.triggerSuggest' } });
+      } else if ((exts[lang] ?? /$^/).test(e.name) && path.join(dir, e.name) !== doc.file) {
+        const shown = lang === 'krasl' ? e.name.replace(/\.(krasl|kr)$/, '') : e.name;
+        items.push({ label: shown, kind: CompletionItemKind.File, sortText: '1' + shown, detail: path.join(path.relative(path.dirname(doc.file), dir) || '.', e.name), textEdit: { range: replace, newText: prefix + shown } });
+      }
+    }
+    return items;
+  }
+  if (lang === 'js' || lang === 'ts') {
+    for (const n of NODE_BUILTINS) items.push({ label: `node:${n}`, kind: CompletionItemKind.Module, detail: 'Node.js built-in', sortText: '2' + n, textEdit: { range: replace, newText: `node:${n}` } });
+    const seen = new Set<string>();
+    for (let dir = path.dirname(doc.file); ; dir = path.dirname(dir)) {
+      const nm = path.join(dir, 'node_modules');
+      let entries: fs.Dirent[] = [];
+      try { entries = fs.readdirSync(nm, { withFileTypes: true }); } catch { entries = []; }
+      for (const e of entries) {
+        if (e.name.startsWith('.')) continue;
+        const names = e.name.startsWith('@')
+          ? (() => { try { return fs.readdirSync(path.join(nm, e.name)).map((x) => `${e.name}/${x}`); } catch { return []; } })()
+          : [e.name];
+        for (const n of names) {
+          if (seen.has(n) || n.startsWith('@types/')) continue;
+          seen.add(n);
+          items.push({ label: n, kind: CompletionItemKind.Module, detail: 'npm package', sortText: '1' + n, textEdit: { range: replace, newText: n } });
+        }
+      }
+      if (path.dirname(dir) === dir || items.length > 3000) break;
+    }
+    return items;
+  }
+  return [];
+}
+
 connection.onCompletion((params) => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return [];
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
   try {
-    const a = analysisFor(doc);
+    const doc = docOf(td);
+    const a = doc.a;
     const off = offsetAt(a, params.position.line, params.position.character);
+    const lineText = a.src.slice(a.lineStarts[params.position.line], off);
+    const paths = usePathCompletions(doc, lineText, params.position);
+    if (paths) return paths;
     if (inComment(a, off)) return [];
     const region = regionAt(a, off);
     if (region) {
       // inside foreign code, Krasl variables are passed in; the client adds the embedded
       // language's own completions (request forwarding)
       const items = visibleSymbols(a, region.tokStart).filter((s) => s.kind !== 'class' || region.lang === 'js' || region.lang === 'ts').map((s) => ({ ...symbolItem(a, s, '~'), detail: `(krasl) ${s.detail}` }));
-      for (const p of region.fn?.params ?? []) items.push({ label: p, kind: CompletionItemKind.Variable, detail: '(krasl parameter)', sortText: '~' + p, documentation: { kind: MarkupKind.Markdown, value: '' } });
+      for (const p of region.fn?.params ?? []) items.push({ label: p, kind: CompletionItemKind.Variable, detail: '(krasl parameter)', sortText: '~' + p, documentation: md('') });
       return items;
     }
     if (inString(a, off)) return [];
 
     const w = wordAt(a, off);
     const wordStart = w && w.start < off ? w.start : off;
-    const obj = memberObject(a, wordStart);
-    if (obj !== null) {
-      const m = obj ? membersOf(a, doc.uri, obj, off) : null;
-      if (!m) return [];
-      return m.members.map((s) => symbolItem(m.analysis, s, '0'));
+    const recv = receiverBefore(a, wordStart);
+    if (recv) {
+      const members = membersAt(a, recv.objStart, wordStart);
+      return { isIncomplete: false, items: members.map((m, k) => memberItem(m, m.sym ? '0' : k < 0 ? '1' : '1')) };
     }
 
     const items: CompletionItem[] = [];
-    const lineText = a.src.slice(a.lineStarts[params.position.line], off);
     if (/^\s*use\s+\w*$/.test(lineText)) {
       for (const tag of ['py', 'r', 'lua', 'js', 'ts']) items.push({ label: tag, kind: CompletionItemKind.Keyword, detail: `use ${LANGUAGE_TAGS[tag]} module`, sortText: '0' + tag });
       return items;
@@ -350,21 +498,30 @@ connection.onCompletion((params) => {
     }
     for (const [name, b] of BUILTINS) {
       if (seen.has(name)) continue;
-      items.push({
-        label: name,
-        kind: b.value ? CompletionItemKind.Constant : CompletionItemKind.Function,
-        detail: b.sig,
-        documentation: { kind: MarkupKind.Markdown, value: b.doc },
-        sortText: '2' + name,
-      });
+      seen.add(name);
+      items.push({ label: name, kind: b.value ? CompletionItemKind.Constant : CompletionItemKind.Function, detail: b.sig, documentation: md(b.doc), sortText: '2' + name });
     }
     for (const kw of KEYWORDS) {
       if (seen.has(kw)) continue;
-      items.push({ label: kw, kind: CompletionItemKind.Keyword, documentation: KEYWORD_DOCS[kw] ? { kind: MarkupKind.Markdown, value: KEYWORD_DOCS[kw] } : undefined, sortText: '3' + kw });
+      items.push({ label: kw, kind: CompletionItemKind.Keyword, documentation: KEYWORD_DOCS[kw] ? md(KEYWORD_DOCS[kw]) : undefined, sortText: '3' + kw });
     }
     for (const tag of Object.keys(LANGUAGE_TAGS)) {
       if (seen.has(tag)) continue;
-      items.push({ label: tag, kind: CompletionItemKind.Keyword, detail: `${LANGUAGE_TAGS[tag]} (language tag)`, documentation: { kind: MarkupKind.Markdown, value: languageTagDoc(tag) }, sortText: '4' + tag });
+      items.push({ label: tag, kind: CompletionItemKind.Keyword, detail: `${LANGUAGE_TAGS[tag]} (language tag)`, documentation: md(languageTagDoc(tag)), sortText: '4' + tag });
+    }
+    if (settings.completion.jsGlobals) {
+      for (const name of jsGlobalNames()) {
+        if (seen.has(name) || name.includes('$')) continue;
+        const g = jsGlobal(name)!;
+        const isClass = !!g.t && (/Constructor$|\$Type$/.test(g.t) && /^[A-Z]/.test(name));
+        items.push({
+          label: name,
+          kind: g.f ? CompletionItemKind.Function : isClass ? CompletionItemKind.Class : CompletionItemKind.Variable,
+          detail: g.f ? `${name}${g.f[0]}`.slice(0, 120) : `${g.o === 'dom' ? 'browser' : g.o === 'node' ? 'Node.js' : 'JS'} global`,
+          documentation: g.d ? md(g.d) : undefined,
+          sortText: (g.o === 'dom' && !g.d ? '7' : '6') + name,
+        });
+      }
     }
     if (settings.completion.snippets) {
       for (const [label, body, detail] of SNIPPETS) {
@@ -380,37 +537,83 @@ connection.onCompletion((params) => {
 
 // ------------------------------------------------------------------ hover
 
+function useHover(doc: Doc, sym: Sym): string {
+  const u = sym.use!;
+  const names = doc.a.root.symbols.filter((s) => s.use && s.declStart === sym.declStart);
+  const binds = names.map((s) => (s.use!.name === null ? `\`${s.name}\` (the whole module)` : s.name === s.use!.name ? `\`${s.name}\`` : `\`${s.use!.name}\` as \`${s.name}\``)).join(', ');
+  const lines = [`**use ${u.lang === 'krasl' ? '' : u.lang + ' '}${JSON.stringify(u.spec)}**`];
+  const file = resolveUseFile(doc.file, u.lang, u.spec);
+  if (u.lang === 'krasl') {
+    lines.push(`Imports from the Krasl module ${file ? `\`${path.relative(path.dirname(doc.file ?? ''), file)}\`` : `"${u.spec}" (not found)`}: ${binds}.`);
+    if (file) {
+      const other = docForFile(file);
+      const exps = other?.a.root.symbols.filter((s) => s.exported).map((s) => s.name) ?? [];
+      if (exps.length) lines.push(`Exports: ${exps.map((x) => `\`${x}\``).join(', ')}`);
+    }
+  } else {
+    const what = file ? `the ${LANG_NAMES[u.lang]} file \`${path.relative(path.dirname(doc.file ?? ''), file)}\`` : /^\.{1,2}\//.test(u.spec) ? `${LANG_NAMES[u.lang]} file "${u.spec}" (not found)` : `the ${LANG_NAMES[u.lang]} ${u.lang === 'js' || u.lang === 'ts' ? 'package' : u.lang === 'r' ? 'package' : u.lang === 'lua' ? 'module' : 'module'} \`${u.spec}\``;
+    lines.push(`Imports ${what}: ${u.lang === 'r' && names.length === 1 && names[0].use!.name === null && names[0].start === u.specStart ? 'attached to the R session (like `library()`); also available as ' : ''}${binds}.`);
+    if ((u.lang === 'js' || u.lang === 'ts') && !file && doc.file) {
+      const pkgName = u.spec.replace(/^node:/, '').split('/').slice(0, u.spec.startsWith('@') ? 2 : 1).join('/');
+      if (u.spec.startsWith('node:')) lines.push('Node.js built-in module.');
+      else {
+        for (let dir = path.dirname(doc.file); ; dir = path.dirname(dir)) {
+          try {
+            const pj = JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', pkgName, 'package.json'), 'utf8'));
+            lines.push(`npm package \`${pj.name}@${pj.version}\`${pj.description ? ` — ${pj.description}` : ''}`);
+            break;
+          } catch { /* keep looking */ }
+          if (path.dirname(dir) === dir) { lines.push('Not installed in a `node_modules` folder above this file (resolved from esm.sh in browsers).'); break; }
+        }
+      }
+    }
+    if (u.lang === 'py' && !file) lines.push('Members are Python objects (live references): Krasl cannot list them; completion inside `py` blocks comes from your Python extension.');
+  }
+  return lines.join('\n\n');
+}
+
 connection.onHover((params): Hover | null => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return null;
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
   try {
-    const a = analysisFor(doc);
+    const doc = docOf(td);
+    const a = doc.a;
     const off = offsetAt(a, params.position.line, params.position.character);
-    if (inComment(a, off) || inString(a, off)) return null;
+    if (inComment(a, off)) return null;
+    // `use` specs
+    const useSym = a.symbols.find((s) => s.use && s.use.specStart <= off && off <= s.use.specEnd);
+    if (useSym) return { contents: md(useHover(doc, useSym)), range: range(a, useSym.use!.specStart, useSym.use!.specEnd) };
+    if (inString(a, off)) return null;
     const w = wordAt(a, off);
     if (!w) return null;
     const r = range(a, w.start, w.end);
-    const md = (value: string): Hover => ({ contents: { kind: MarkupKind.Markdown, value }, range: r });
+    const hover = (value: string): Hover => ({ contents: md(value), range: r });
 
-    const obj = memberObject(a, w.start);
-    if (obj !== null) {
-      const m = obj ? membersOf(a, doc.uri, obj, off) : null;
-      const s = m?.members.find((x) => x.name === w.word);
-      return s && m ? md(symMarkdown(m.analysis, s, m.file ? ` of ${path.basename(m.file)}` : '')) : null;
+    const recv = receiverBefore(a, w.start);
+    if (recv) {
+      const m = membersAt(a, recv.objStart, w.start).find((x) => x.name === w.word);
+      if (!m) return null;
+      const where = m.sym && m.a && m.a !== a ? `*defined in ${path.basename(analysisFile.get(m.a) ?? '')}*` : m.sym && m.a ? `*${KIND_LABEL[m.sym.kind]}* — line ${lineOf(m.a, m.sym)}` : undefined;
+      return hover(memberMarkdown(m, where));
     }
     const region = regionAt(a, off);
-    const sym = resolve(a, w.word, region ? region.tokStart : off);
-    if (sym) {
-      const target = followImport(doc.uri, sym);
-      if (target) return md(symMarkdown(target.analysis, target.sym, ` of ${path.basename(target.file)}`) + '\n\n```krasl\n' + sym.detail + '\n```');
-      return md(symMarkdown(a, sym));
+    const hit = symbolAt(a, off);
+    const sym = hit?.sym ?? resolve(a, w.word, region ? region.tokStart : off);
+    if (sym && (!region || hit)) {
+      if (sym.use && sym.use.lang === 'krasl' && sym.use.name !== null) {
+        const f = nav.followImport(doc, sym);
+        if (f) return hover(symMarkdown(f.doc.a, f.sym, ` of ${path.basename(f.doc.file ?? f.doc.uri)}`) + '\n\n```krasl\n' + sym.detail + '\n```');
+      }
+      return hover(symMarkdown(a, sym));
     }
     if (region) return null;
     const next = a.src.slice(w.end, w.end + 2);
-    if (LANGUAGE_TAGS[w.word] && /^(>|`|\s*\{)/.test(next)) return md(languageTagDoc(w.word));
+    if (LANGUAGE_TAGS[w.word] && /^(>|`|\s*\{)/.test(next)) return hover(languageTagDoc(w.word));
     const b = BUILTINS.get(w.word);
-    if (b) return md(builtinMarkdown(b));
-    if (KEYWORD_DOCS[w.word]) return md(`**${w.word}** — ${KEYWORD_DOCS[w.word]}`);
+    if (b) return hover(builtinMarkdown(b));
+    if (KEYWORD_DOCS[w.word]) return hover(`**${w.word}** — ${KEYWORD_DOCS[w.word]}`);
+    const js = jsGlobalMarkdown(w.word);
+    if (js) return hover(js);
     return null;
   } catch (e) {
     connection.console.error(`krasl: hover failed: ${(e as Error).stack ?? e}`);
@@ -421,41 +624,105 @@ connection.onHover((params): Hover | null => {
 // ------------------------------------------------------------------ definition
 
 connection.onDefinition((params): Location | Location[] | null => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return null;
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
   try {
-    const a = analysisFor(doc);
+    const doc = docOf(td);
+    const a = doc.a;
     const off = offsetAt(a, params.position.line, params.position.character);
     if (inComment(a, off)) return null;
-    // `use "./other"`: jump to the file
     const useSym = a.symbols.find((s) => s.use && s.use.specStart <= off && off <= s.use.specEnd);
     if (useSym && useSym.use) {
-      const file = resolveUseFile(doc.uri, useSym.use.lang, useSym.use.spec);
-      if (file) return { uri: pathToFileURL(file).toString(), range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } };
+      const file = resolveUseFile(doc.file, useSym.use.lang, useSym.use.spec);
+      if (file) return { uri: openDocForFile(file)?.uri ?? pathToUri(file), range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } } };
     }
     if (inString(a, off)) return null;
     const w = wordAt(a, off);
     if (!w) return null;
-    const obj = memberObject(a, w.start);
-    if (obj !== null) {
-      const m = obj ? membersOf(a, doc.uri, obj, off) : null;
-      const s = m?.members.find((x) => x.name === w.word);
-      if (!s || !m) return null;
-      return { uri: m.file ? pathToFileURL(m.file).toString() : doc.uri, range: range(m.analysis, s.start, s.end) };
+    const recv = receiverBefore(a, w.start);
+    if (recv) {
+      const m = membersAt(a, recv.objStart, w.start).find((x) => x.name === w.word);
+      if (!m || !m.sym || !m.a) return null;
+      const file = analysisFile.get(m.a);
+      const uri = m.a === a ? doc.uri : file ? (openDocForFile(file)?.uri ?? pathToUri(file)) : doc.uri;
+      return { uri, range: range(m.a, m.sym.start, m.sym.end) };
+    }
+    const t = nav.targetAt(doc, off);
+    if (t) {
+      const s = t.kind === 'sym' ? t.sym : t.member;
+      return { uri: t.doc.uri, range: range(t.doc.a, s.start, s.end) };
     }
     const region = regionAt(a, off);
     const sym = resolve(a, w.word, region ? region.tokStart : off);
-    if (!sym) return null;
-    const target = followImport(doc.uri, sym);
-    if (target) return { uri: pathToFileURL(target.file).toString(), range: range(target.analysis, target.sym.start, target.sym.end) };
-    return { uri: doc.uri, range: range(a, sym.start, sym.end) };
+    return sym ? { uri: doc.uri, range: range(a, sym.start, sym.end) } : null;
   } catch (e) {
     connection.console.error(`krasl: definition failed: ${(e as Error).stack ?? e}`);
     return null;
   }
 });
 
-// ------------------------------------------------------------------ document symbols
+// ------------------------------------------------------------------ references, highlights, rename
+
+connection.onReferences((params): Location[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try {
+    const doc = docOf(td);
+    const t = nav.targetAt(doc, offsetAt(doc.a, params.position.line, params.position.character));
+    if (!t) return [];
+    return nav.occurrences(t, params.context.includeDeclaration).map((o) => ({ uri: o.uri, range: range(o.a, o.start, o.end) }));
+  } catch (e) {
+    connection.console.error(`krasl: references failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
+connection.onDocumentHighlight((params): DocumentHighlight[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try {
+    const doc = docOf(td);
+    const t = nav.targetAt(doc, offsetAt(doc.a, params.position.line, params.position.character));
+    if (!t) return [];
+    return nav.occurrences(t).filter((o) => o.uri === doc.uri && o.a === doc.a).map((o) => ({
+      range: range(o.a, o.start, o.end), kind: o.write ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
+    }));
+  } catch (e) {
+    connection.console.error(`krasl: highlight failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
+connection.onPrepareRename((params) => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
+  const doc = docOf(td);
+  const off = offsetAt(doc.a, params.position.line, params.position.character);
+  const t = nav.targetAt(doc, off);
+  const problem = nav.renameProblem(doc, off, t);
+  if (problem) throw new ResponseError(ErrorCodes.InvalidRequest, problem);
+  const w = wordAt(doc.a, off);
+  if (!w) return null;
+  return { range: range(doc.a, w.start, w.end), placeholder: w.word };
+});
+
+connection.onRenameRequest((params): WorkspaceEdit | null => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
+  const doc = docOf(td);
+  const off = offsetAt(doc.a, params.position.line, params.position.character);
+  const t = nav.targetAt(doc, off);
+  const problem = nav.renameProblem(doc, off, t);
+  if (problem || !t) throw new ResponseError(ErrorCodes.InvalidRequest, problem ?? 'nothing to rename');
+  const name = params.newName.trim();
+  if (!/^[A-Za-z_À-￿][\wÀ-￿]*$/.test(name)) throw new ResponseError(ErrorCodes.InvalidParams, `'${name}' is not a valid Krasl identifier`);
+  if (KEYWORDS.has(name)) throw new ResponseError(ErrorCodes.InvalidParams, `'${name}' is a keyword`);
+  const changes: Record<string, TextEdit[]> = {};
+  for (const o of nav.occurrences(t)) (changes[o.uri] ??= []).push({ range: range(o.a, o.start, o.end), newText: name });
+  return { changes };
+});
+
+// ------------------------------------------------------------------ document / workspace symbols
 
 function toDocumentSymbol(a: Analysis, s: Sym): DocumentSymbol {
   const selection = range(a, s.start, s.end);
@@ -465,17 +732,17 @@ function toDocumentSymbol(a: Analysis, s: Sym): DocumentSymbol {
   for (const c of s.children) children.push(toDocumentSymbol(a, c));
   if (s.body) children.push(...outline(a, s.body, false));
   children.sort((x, y) => x.range.start.line - y.range.start.line || x.range.start.character - y.range.start.character);
+  let detail: string | undefined;
+  try {
+    if (s.kind === 'function' || s.kind === 'method') detail = declLabel(a, s).replace(/^.*?\(/, '(');
+    else if (s.kind === 'constant' || s.kind === 'variable' || s.kind === 'field') detail = show(inferFor(a).typeOfSym(s));
+  } catch { detail = undefined; }
   return {
-    name: s.name,
-    detail: s.kind === 'function' || s.kind === 'method' ? s.detail.replace(/^.*?\(/, '(') : undefined,
-    kind: SYMBOL_KIND[s.kind],
-    range: range(a, declStart, declEnd),
-    selectionRange: selection,
-    children,
+    name: s.name, detail: detail === 'unknown' ? undefined : detail, kind: SYMBOL_KIND[s.kind],
+    range: range(a, declStart, declEnd), selectionRange: selection, children,
   };
 }
 
-/** Declarations in a scope: everything at the top level, functions and classes when nested. */
 function outline(a: Analysis, scope: Analysis['root'], top: boolean): DocumentSymbol[] {
   const out: DocumentSymbol[] = [];
   for (const s of scope.symbols) {
@@ -488,10 +755,10 @@ function outline(a: Analysis, scope: Analysis['root'], top: boolean): DocumentSy
 }
 
 connection.onDocumentSymbol((params) => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return [];
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
   try {
-    const a = analysisFor(doc);
+    const a = analysisFor(td);
     return outline(a, a.root, true).sort((x, y) => x.range.start.line - y.range.start.line);
   } catch (e) {
     connection.console.error(`krasl: documentSymbol failed: ${(e as Error).stack ?? e}`);
@@ -499,103 +766,298 @@ connection.onDocumentSymbol((params) => {
   }
 });
 
+connection.onWorkspaceSymbol((params): SymbolInformation[] => {
+  try {
+    const open = documents.all().map(docOf);
+    return nav.workspaceSymbols(params.query, open).map(({ doc, sym, container }) => ({
+      name: sym.name, kind: SYMBOL_KIND[sym.kind], containerName: container ?? (doc.file ? path.basename(doc.file) : undefined),
+      location: { uri: doc.uri, range: range(doc.a, sym.start, sym.end) },
+    }));
+  } catch (e) {
+    connection.console.error(`krasl: workspaceSymbol failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
 // ------------------------------------------------------------------ signature help
 
-function signature(label: string, paramLabels: string[], doc?: string): SignatureInformation {
+function signatureInfo(label: string, params: Array<{ label: string }>, doc?: string): SignatureInformation {
   const parameters: ParameterInformation[] = [];
   let from = label.indexOf('(') + 1;
-  for (const p of paramLabels) {
-    const at = label.indexOf(p, from);
-    if (at < 0) { parameters.push({ label: p }); continue; }
-    parameters.push({ label: [at, at + p.length] });
-    from = at + p.length;
+  for (const p of params) {
+    const at = label.indexOf(p.label, from);
+    if (at < 0) { parameters.push({ label: p.label }); continue; }
+    parameters.push({ label: [at, at + p.label.length] });
+    from = at + p.label.length;
   }
-  return { label, parameters, documentation: doc ? { kind: MarkupKind.Markdown, value: doc } : undefined };
-}
-
-function splitParams(sig: string): string[] {
-  const inner = sig.slice(sig.indexOf('(') + 1, sig.lastIndexOf(')'));
-  const out: string[] = [];
-  let depth = 0, cur = '', quote = '';
-  for (const c of inner) {
-    if (quote) { cur += c; if (c === quote) quote = ''; continue; }
-    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
-    if ('([{'.includes(c)) depth++;
-    if (')]}'.includes(c)) depth--;
-    if (c === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
-    cur += c;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
+  return { label, parameters, documentation: doc ? md(doc) : undefined };
 }
 
 connection.onSignatureHelp((params): SignatureHelp | null => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return null;
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
   try {
-    const a = analysisFor(doc);
+    const a = analysisFor(td);
     const off = offsetAt(a, params.position.line, params.position.character);
     if (regionAt(a, off) || inComment(a, off) || inString(a, off)) return null;
-    const call = callContext(a, off);
-    if (!call) return null;
-    let sig: SignatureInformation | null = null;
-    let names: string[] = [];
-    let sym: Sym | undefined;
-    let symAnalysis = a;
-    if (call.object !== undefined) {
-      const m = membersOf(a, doc.uri, call.object, call.openOffset);
-      sym = m?.members.find((s) => s.name === call.callee);
-      if (m) symAnalysis = m.analysis;
-    } else {
-      sym = resolve(a, call.callee, call.openOffset);
-      if (sym) { const t = followImport(doc.uri, sym); if (t) { sym = t.sym; symAnalysis = t.analysis; } }
-      if (sym && sym.kind === 'class') {
-        const init = classMembers(symAnalysis, sym).find((m) => m.name === 'init');
-        const ps = init?.params ?? [];
-        sig = signature(`${sym.name}(${ps.map((p) => p.label).join(', ')})`, ps.map((p) => p.label), `*class* ${sym.name}`);
-        names = ps.map((p) => p.name.replace(/^\.\.\./, ''));
-      }
+    // innermost call whose parentheses contain the cursor
+    let call = null as (typeof a.calls)[number] | null;
+    for (const c of a.calls) if (c.open < off && (off < c.close || c.close <= c.open + 1 || a.src[c.close - 1] !== ')') && (!call || c.open > call.open)) call = c;
+    const ctx = callContext(a, off);
+    if (!call || !ctx || ctx.openOffset !== call.open) {
+      if (!ctx) return null;
+      call = a.calls.find((c) => c.open === ctx.openOffset) ?? null;
+      if (!call) return null;
     }
-    if (!sig && sym && sym.params) {
-      sig = signature(`${sym.name}(${sym.params.map((p) => p.label).join(', ')})`, sym.params.map((p) => p.label), `*${KIND_LABEL[sym.kind]}* — line ${lineOf(symAnalysis, sym)}`);
-      names = sym.params.map((p) => p.name);
-    }
-    if (!sig && !sym && call.object === undefined) {
-      const b = BUILTINS.get(call.callee);
-      if (b && !b.value) {
-        const ps = splitParams(b.sig);
-        sig = signature(b.sig, ps, b.doc);
-        names = ps.map((p) => p.replace(/^\.\.\./, '').replace(/[=\s].*$/, ''));
-      }
-    }
+    let t: Type | null = null;
+    try { t = calleeType(a, call); } catch { t = null; }
+    if (!t) return null;
+    const sig = callableParams(t);
     if (!sig) return null;
-    const count = sig.parameters?.length ?? 0;
-    let active = call.activeParameter;
-    if (call.namedArg) {
-      const k = names.indexOf(call.namedArg);
-      if (k >= 0) active = k;
+    let info = signatureInfo(sig.label, sig.params, sig.doc);
+    let active = ctx.activeParameter;
+    if (ctx.namedArg) { const k = sig.params.findIndex((p) => p.name === ctx.namedArg); if (k >= 0) active = k; }
+    const restAt = sig.params.findIndex((p) => p.rest);
+    if (restAt >= 0 && active > restAt && !ctx.namedArg) active = restAt;
+    if (sig.params.length) active = Math.min(active, sig.params.length - 1);
+    if (t.k === 'fn' && t.sym && t.a) {
+      const loc = `*${KIND_LABEL[t.sym.kind]}* — line ${lineOf(t.a, t.sym)}`;
+      let ret = '';
+      try { ret = show(t.ret()); } catch { ret = ''; }
+      info = signatureInfo(`${sig.label}${ret && ret !== 'unknown' ? ` -> ${ret}` : ''}`, sig.params, loc);
     }
-    const restAt = (sig.parameters ?? []).findIndex((p) => (typeof p.label === 'string' ? p.label : sig!.label.slice(p.label[0], p.label[1])).startsWith('...'));
-    if (restAt >= 0 && active > restAt && !call.namedArg) active = restAt;
-    if (count > 0) active = Math.min(active, count - 1);
-    return { signatures: [sig], activeSignature: 0, activeParameter: active };
+    return { signatures: [info], activeSignature: 0, activeParameter: active };
   } catch (e) {
     connection.console.error(`krasl: signatureHelp failed: ${(e as Error).stack ?? e}`);
     return null;
   }
 });
 
-// ------------------------------------------------------------------ embedded code (request forwarding)
+// ------------------------------------------------------------------ inlay hints
+
+connection.languages.inlayHint.on((params): InlayHint[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  if (!settings.inlayHints.types && !settings.inlayHints.parameterNames) return [];
+  try {
+    const a = analysisFor(td);
+    const start = offsetAt(a, params.range.start.line, params.range.start.character);
+    const end = offsetAt(a, params.range.end.line, params.range.end.character);
+    return inlayHints(a, start, end, settings.inlayHints).map((h) => ({
+      position: positionAt(a, h.off), label: h.label,
+      kind: h.kind === 'type' ? InlayHintKind.Type : InlayHintKind.Parameter,
+      paddingLeft: h.padLeft, paddingRight: h.padRight,
+    }));
+  } catch (e) {
+    connection.console.error(`krasl: inlayHint failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
+// ------------------------------------------------------------------ semantic tokens, folding, selection
+
+connection.languages.semanticTokens.on((params) => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return { data: [] };
+  try { return { data: semanticTokens(analysisFor(td)) }; } catch (e) {
+    connection.console.error(`krasl: semanticTokens failed: ${(e as Error).stack ?? e}`);
+    return { data: [] };
+  }
+});
+
+connection.onFoldingRanges((params): FoldingRange[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try { return foldingRanges(analysisFor(td)).map((f) => ({ startLine: f.startLine, endLine: f.endLine, kind: f.kind })); } catch { return []; }
+});
+
+connection.onSelectionRanges((params): SelectionRange[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  const a = analysisFor(td);
+  return params.positions.map((p) => {
+    const chain = selectionChain(a, offsetAt(a, p.line, p.character));
+    let parent: SelectionRange | undefined;
+    for (let k = chain.length - 1; k >= 0; k--) parent = { range: range(a, chain[k][0], chain[k][1]), parent };
+    return parent ?? { range: { start: p, end: p } };
+  });
+});
+
+// ------------------------------------------------------------------ document links, code lens, formatting
+
+connection.onDocumentLinks((params): DocumentLink[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  const doc = docOf(td);
+  const out: DocumentLink[] = [];
+  const seen = new Set<number>();
+  for (const s of doc.a.symbols) {
+    if (!s.use || seen.has(s.use.specStart)) continue;
+    seen.add(s.use.specStart);
+    const file = resolveUseFile(doc.file, s.use.lang, s.use.spec);
+    if (!file) continue;
+    const quoted = /^["'`]/.test(doc.a.src[s.use.specStart]);
+    out.push({ range: range(doc.a, s.use.specStart + (quoted ? 1 : 0), s.use.specEnd - (quoted ? 1 : 0)), target: openDocForFile(file)?.uri ?? pathToUri(file), tooltip: `Open ${path.basename(file)}` });
+  }
+  return out;
+});
+
+connection.onCodeLens((params): CodeLens[] => {
+  if (!settings.codeLens.run) return [];
+  const td = documents.get(params.textDocument.uri);
+  if (!td || !uriToPath(td.uri)) return [];
+  return [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, command: { title: '$(play) Run file', command: 'krasl.runFile', arguments: [td.uri] } }];
+});
+
+connection.onDocumentFormatting((params): TextEdit[] => {
+  if (!settings.format.enable) return [];
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try {
+    const a = analysisFor(td);
+    return formatEdits(a, { tabSize: params.options.tabSize, insertSpaces: params.options.insertSpaces }).map((e) => ({
+      range: { start: { line: e.line, character: e.startChar }, end: { line: e.line, character: e.endChar } }, newText: e.text,
+    }));
+  } catch (e) {
+    connection.console.error(`krasl: formatting failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
+// ------------------------------------------------------------------ code actions
+
+connection.onCodeAction((params): CodeAction[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try {
+    const doc = docOf(td);
+    const a = doc.a;
+    const off = offsetAt(a, params.range.start.line, params.range.start.character);
+    const actions: Array<Action & { diag?: Diagnostic }> = [];
+    for (const d of params.context.diagnostics) {
+      if (d.source !== 'krasl') continue;
+      const dOff = offsetAt(a, d.range.start.line, d.range.start.character);
+      const msg = typeof d.message === 'string' ? d.message : d.message.value;
+      if (d.code === 'let-reassign' || /cannot reassign/.test(msg)) {
+        const f = fixLetReassign(a, dOff, msg);
+        if (f) actions.push({ ...f, diag: d });
+      }
+      if (d.code === 'unused') {
+        const symStart = (d.data as { symStart?: number } | undefined)?.symStart ?? dOff;
+        for (const f of unusedFixes(a, symStart)) actions.push({ ...f, diag: d });
+      }
+    }
+    // names used but not declared: offer to import them from workspace modules that export them
+    const missing = undefinedRefAt(a, off);
+    if (missing && doc.file) {
+      for (const ex of ws.findExports(missing).slice(0, 5)) {
+        if (samePath(ex.file, doc.file)) continue;
+        actions.push(addImportAction(a, doc.file, missing, ex.file, (spec) => resolveUseFile(doc.file, 'krasl', spec)));
+      }
+    }
+    const conv = concatToInterpolation(a, off);
+    if (conv) actions.push(conv);
+    return actions.map((x) => ({
+      title: x.title,
+      kind: x.kind === 'quickfix' ? CodeActionKind.QuickFix : CodeActionKind.RefactorRewrite,
+      isPreferred: x.preferred,
+      diagnostics: x.diag ? [x.diag] : undefined,
+      edit: { changes: { [doc.uri]: x.edits.map((e) => ({ range: range(a, e.start, e.end), newText: e.text })) } },
+    }));
+  } catch (e) {
+    connection.console.error(`krasl: codeAction failed: ${(e as Error).stack ?? e}`);
+    return [];
+  }
+});
+
+// ------------------------------------------------------------------ call hierarchy
+
+function hierarchyItem(doc: Doc, sym: Sym | null): CallHierarchyItem {
+  const a = doc.a;
+  if (!sym) {
+    const name = doc.file ? path.basename(doc.file) : doc.uri;
+    const whole = range(a, 0, a.src.length);
+    return { name, kind: SymbolKind.File, uri: doc.uri, range: whole, selectionRange: { start: whole.start, end: whole.start }, data: { uri: doc.uri, start: -1 } };
+  }
+  const owner = ownerClass(a, sym);
+  return {
+    name: sym.name, kind: sym.kind === 'class' ? SymbolKind.Class : sym.kind === 'method' ? SymbolKind.Method : SymbolKind.Function,
+    detail: owner ? owner.name : undefined, uri: doc.uri,
+    range: range(a, Math.min(sym.declStart, sym.start), Math.max(sym.declEnd, sym.end)), selectionRange: range(a, sym.start, sym.end),
+    data: { uri: doc.uri, start: sym.start },
+  };
+}
+
+function docForUri(uri: string): Doc | null {
+  const td = documents.get(uri);
+  if (td) return docOf(td);
+  const p = uriToPath(uri);
+  return p ? docForFile(p) : null;
+}
+
+function targetFromItem(item: CallHierarchyItem): { doc: Doc; target: Target; sym: Sym } | null {
+  const data = item.data as { uri: string; start: number } | undefined;
+  const doc = docForUri(data?.uri ?? item.uri);
+  if (!doc || !data || data.start < 0) return null;
+  const sym = doc.a.symbols.find((s) => s.start === data.start);
+  if (!sym) return null;
+  const cls = ownerClass(doc.a, sym);
+  return { doc, sym, target: cls ? { kind: 'member', doc, cls, member: sym } : { kind: 'sym', doc, sym } };
+}
+
+connection.languages.callHierarchy.onPrepare((params) => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
+  const doc = docOf(td);
+  const t = nav.targetAt(doc, offsetAt(doc.a, params.position.line, params.position.character));
+  if (!t) return null;
+  const sym = t.kind === 'sym' ? t.sym : t.member;
+  if (!['function', 'method', 'class'].includes(sym.kind)) return null;
+  return [hierarchyItem(t.doc, sym)];
+});
+
+connection.languages.callHierarchy.onIncomingCalls((params) => {
+  const found = targetFromItem(params.item);
+  if (!found) return [];
+  return nav.incoming(found.target).map((g) => {
+    const d = docForUri(g.doc.uri) ?? g.doc;
+    return { from: hierarchyItem(d, g.from), fromRanges: g.ranges.map(([s, e]) => range(g.doc.a, s, e)) };
+  });
+});
+
+connection.languages.callHierarchy.onOutgoingCalls((params) => {
+  const found = targetFromItem(params.item);
+  if (!found) return [];
+  return nav.outgoing(found.doc, found.sym).map((g) => ({
+    to: hierarchyItem(g.doc, g.target), fromRanges: g.ranges.map(([s, e]) => range(found.doc.a, s, e)),
+  }));
+});
+
+// ------------------------------------------------------------------ custom requests
 
 connection.onRequest(EmbeddedDocumentRequest, (params: EmbeddedDocumentParams): EmbeddedDocument | null => {
-  const doc = documents.get(params.textDocument.uri);
-  if (!doc) return null;
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
   try {
-    return buildEmbeddedDocument(analysisFor(doc), params.position.line, params.position.character);
+    return buildEmbeddedDocument(analysisFor(td), params.position.line, params.position.character);
   } catch (e) {
     connection.console.error(`krasl: embeddedDocument failed: ${(e as Error).stack ?? e}`);
     return null;
   }
+});
+
+connection.onRequest(FileInfoRequest, (params: { textDocument: { uri: string } }): FileInfo | null => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return null;
+  const a = analysisFor(td);
+  const langs = new Set<string>();
+  for (const r of a.regions) langs.add(r.jsx ? (r.lang === 'ts' ? 'tsx' : 'jsx') : r.lang);
+  for (const s of a.symbols) if (s.use && s.use.lang !== 'krasl') langs.add(s.use.lang);
+  return {
+    languages: [...langs].sort(),
+    declarations: a.symbols.filter((s) => s.kind !== 'parameter').length,
+    workspaceFiles: ws.roots.length ? ws.allFiles().length : 0,
+  };
 });
 
 process.on('uncaughtException', (e) => { connection.console.error(`krasl: uncaught: ${e.stack ?? e}`); });

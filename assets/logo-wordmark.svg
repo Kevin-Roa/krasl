@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 26 674 204">
+  <title>Krasl</title>
+  <style>.t{stroke:#1e1b4b}@media (prefers-color-scheme:dark){.t{stroke:#f4f4f5}}</style>
+  <defs>
+    <linearGradient id="k-gs" x1="0" y1="46" x2="0" y2="210" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fbbf24"/><stop offset="1" stop-color="#ea580c"/></linearGradient>
+    <linearGradient id="k-ga" x1="0" y1="0" x2="128" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ec4899"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+    <linearGradient id="k-gl" x1="0" y1="0" x2="128" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#06b6d4"/><stop offset="1" stop-color="#059669"/></linearGradient>
+    <rect id="k-stem" x="60" y="46" width="40" height="164" rx="20"/>
+    <rect id="k-arm" x="-20" y="-20" width="152" height="40" rx="20" transform="translate(86 128) rotate(-34)"/>
+    <rect id="k-leg" x="-20" y="-20" width="152" height="40" rx="20" transform="translate(86 128) rotate(34)"/>
+    <clipPath id="k-cs"><use href="#k-stem"/></clipPath>
+    <clipPath id="k-ca"><use href="#k-arm"/></clipPath>
+    <clipPath id="k-csa" clip-path="url(#k-cs)"><use href="#k-arm"/></clipPath>
+  </defs>
+  <use href="#k-stem" fill="url(#k-gs)"/>
+  <use href="#k-arm" fill="url(#k-ga)"/>
+  <use href="#k-leg" fill="url(#k-gl)"/>
+  <g fill="#fff">
+    <use href="#k-arm" fill-opacity=".4" clip-path="url(#k-cs)"/>
+    <use href="#k-leg" fill-opacity=".4" clip-path="url(#k-cs)"/>
+    <use href="#k-leg" fill-opacity=".4" clip-path="url(#k-ca)"/>
+    <use href="#k-leg" fill-opacity=".9" clip-path="url(#k-csa)"/>
+  </g>
+  <g class="t" fill="none" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" transform="translate(252 0)">
+    <path d="M0 56V196M6 156L54 114M6 156L56 196"/>
+    <path d="M100 196V114M100 158C100 130 116 114 144 114"/>
+    <circle cx="222" cy="155" r="41"/><path d="M263 114V196"/>
+    <path d="M374 126C366 118 356 114 344 114C326 114 314 123 314 136C314 166 378 148 378 176C378 190 364 196 346 196C330 196 318 190 310 182"/>
+    <path d="M428 56V196"/>
+  </g>
+</svg>
