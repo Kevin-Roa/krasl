@@ -12,7 +12,7 @@ const dir = join(here, '..', '..', '..', 'examples');
 const cli = join(here, '..', 'bin', 'krasl.js');
 const has = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8' }).status === 0; } catch { return false; } };
 const ok = has(process.env.KRASL_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-c', 'import numpy, matplotlib']) &&
-  findRscript().some(([cmd]) => has(cmd, ['-e', 'invisible(requireNamespace("jsonlite"))']));
+  findRscript().some(([cmd]) => has(cmd, ['-e', 'if (!requireNamespace("jsonlite", quietly = TRUE)) quit(status = 1)']));
 
 for (const f of readdirSync(dir).filter((x) => x.endsWith('.krasl')).sort()) {
   test(`example ${f}`, { skip: ok ? false : 'python+numpy+matplotlib and R required', timeout: 120000 }, () => {

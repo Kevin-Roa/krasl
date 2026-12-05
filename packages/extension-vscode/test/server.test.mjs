@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
+import { stopServer } from './harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverJs = path.resolve(here, '../dist/server.js');
@@ -68,9 +69,7 @@ before(async () => {
 });
 
 after(async () => {
-  try { await conn.sendRequest('shutdown'); conn.sendNotification('exit'); } catch { /* ignore */ }
-  conn?.dispose();
-  proc?.kill();
+  if (conn && proc) await stopServer(conn, proc);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

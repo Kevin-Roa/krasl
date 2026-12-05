@@ -34,7 +34,7 @@ jobs:
       id-token: write        # npm trusted publishing (OIDC) and provenance
     outputs:
       published: ${{ steps.changesets.outputs.published }}
-      publishedPackages: ${{ steps.changesets.outputs.publishedPackages }}
+      published-packages: ${{ steps.changesets.outputs.published-packages }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -54,20 +54,20 @@ jobs:
 
       - name: Create the release PR or publish to npm
         id: changesets
-        uses: changesets/action@v1
+        # v2 reads the CHANGESETS_OUTPUT file that @changesets/cli v3 writes. v1 parsed "New tag:"
+        # lines from stdout, which CLI v3 no longer prints, so it never saw a published package.
+        uses: changesets/action@v2
         with:
-          version: npm run version-packages
-          publish: npm run release
-          title: Version Packages
-          commit: 'chore: version packages'
-          createGithubReleases: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          version-script: npm run version-packages
+          publish-script: npm run release
+          pr-title: Version Packages
+          commit-message: 'chore: version packages'
+          create-github-releases: true
 
   vscode:
     name: publish VS Code extension
     needs: release
-    if: needs.release.outputs.published == 'true' && contains(needs.release.outputs.publishedPackages, '"@krasl/extension-vscode"')
+    if: needs.release.outputs.published == 'true' && contains(needs.release.outputs.published-packages, '"@krasl/extension-vscode"')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

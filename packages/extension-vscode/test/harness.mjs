@@ -11,6 +11,24 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const serverJs = path.resolve(here, '../dist/server.js');
 export const repoRoot = path.resolve(here, '../../..');
 
+/**
+ * Shut the server down the LSP way and wait for the process to exit. The `exit` notification is
+ * awaited and pipe errors are swallowed: once the server exits, a late write to its stdin fails
+ * with EPIPE (or ERR_STREAM_DESTROYED), which would otherwise surface as an unhandled rejection.
+ */
+export async function stopServer(conn, proc) {
+  proc.stdin.on('error', () => {});
+  conn.onError(() => {});
+  const exited = proc.exitCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
+  try {
+    await conn.sendRequest('shutdown');
+    await conn.sendNotification('exit');
+  } catch { /* the server may already be gone */ }
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+  conn.dispose();
+  proc.kill();
+}
+
 export async function startServer({ settings = {} } = {}) {
   assert.ok(fs.existsSync(serverJs), 'dist/server.js missing: run `npm run build` first');
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'krasl-ls-')));
@@ -49,9 +67,7 @@ export async function startServer({ settings = {} } = {}) {
     },
     req: (method, params) => conn.sendRequest(method, params),
     async stop() {
-      try { await conn.sendRequest('shutdown'); conn.sendNotification('exit'); } catch { /* ignore */ }
-      conn.dispose();
-      proc.kill();
+      await stopServer(conn, proc);
       fs.rmSync(tmp, { recursive: true, force: true });
     },
   };

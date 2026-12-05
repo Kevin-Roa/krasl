@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '..', 'bin', 'krasl.js');
 const has = (cmd, args) => { try { return spawnSync(cmd, args, { encoding: 'utf8' }).status === 0; } catch { return false; } };
 const pythonOk = has(process.env.KRASL_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), ['-c', 'pass']);
-const rOk = findRscript().some(([cmd]) => has(cmd, ['-e', 'invisible(requireNamespace("jsonlite"))']));
+const rOk = findRscript().some(([cmd]) => has(cmd, ['-e', 'if (!requireNamespace("jsonlite", quietly = TRUE)) quit(status = 1)']));
 
 const CHECK = 'let check = js`(name, d) => console.log(name, Object.hasOwn(d, "__proto__"), Object.getPrototypeOf(d) === Object.prototype, JSON.stringify(d.__proto__), d.polluted === undefined, ({}).polluted === undefined)`\n';
 

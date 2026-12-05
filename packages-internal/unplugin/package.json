@@ -46,7 +46,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test test/config.test.js test/raw.test.js test/unplugin.test.js"
   },
   "license": "MIT",
   "dependencies": {

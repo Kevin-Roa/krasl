@@ -26,7 +26,7 @@
   "scripts": {
     "build": "node scripts/copy-docs.js",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test test/server.test.js"
   },
   "keywords": [
     "krasl",

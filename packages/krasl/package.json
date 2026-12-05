@@ -69,7 +69,7 @@
     "build": "node scripts/build.js",
     "serve": "node scripts/serve.js",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/lazy.test.js test/marshal.test.js"
   },
   "keywords": [
     "krasl",
