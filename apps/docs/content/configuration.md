@@ -53,6 +53,7 @@ interface KraslConfig {
     typescript?: TypeScriptOptions | boolean        // alias: ts (ts + tsx blocks, `use ts`)
   }
   npmCdn?: string
+  typeCheck?: 'off' | 'basic' | 'strict'
 }
 ```
 
@@ -122,6 +123,10 @@ A function transform only works in `krasl.config.js` or `.mjs` and in plugin opt
 ### `npmCdn`
 
 Default: `'https://esm.sh/'`. When Krasl compiles in the browser (the `<script type="text/krasl">` build and the playground), `use js "lodash"` imports `<npmCdn>lodash`. Bundlers resolve npm imports themselves, so this option has no effect on bundled apps.
+
+### `typeCheck`
+
+Default: `'basic'`. How `krasl check` type-checks: `'basic'` reports what is certainly wrong, `'strict'` adds more checks, and `'off'` checks only syntax. `--strict` and `--no-types` on the command line override it. See [Checking](types.md#checking). The VS Code extension has its own `krasl.typeCheck` setting.
 
 ## Loading strategy (browser bundles)
 

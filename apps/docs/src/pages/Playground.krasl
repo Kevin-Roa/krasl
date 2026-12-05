@@ -4,6 +4,7 @@ use "../lib/highlight" {highlight, useHighlighter}
 use "../lib/share" {encode, decode}
 use "../lib/playground_examples" {EXAMPLES}
 use "../components/Icons" {Play}
+use ts "../types.ts" { type EditorProps, type KraslBrowser, type Ref, type Route, type RouteProps }
 
 # the compiler + browser runtime are only downloaded when the playground is opened
 var krasl_browser: KraslBrowser? = nil

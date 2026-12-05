@@ -4,6 +4,7 @@ use "../lib/markdown" {render_markdown}
 use "../lib/highlight" {useHighlighter}
 use "../components/Icons" {Menu}
 use "../lib/docs_pages" {PAGES}
+use ts "../types.ts" { type DocPage, type Ref, type RenderedDoc, type RouteProps, type SidebarProps, type TocProps }
 fn Sidebar({current, open, onNavigate}: SidebarProps) -> Element {
   let groups: list[{name: str, pages: list[DocPage]}] = []
   for p in PAGES {

@@ -2,6 +2,7 @@
 use js "react" {useState, useEffect}
 use "../components/CodeBlock" {CodeBlock, LangPill}
 use "../components/Icons" {Layers, Zap, Link, Globe, Box, Code, Play}
+use ts "../types.ts" { type Component, type Lang, type Rung }
 
 let HERO_CODE: str = '''
 use py numpy as np                       # a whole Python package

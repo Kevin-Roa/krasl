@@ -4,6 +4,7 @@ use "../lib/share" {playground_link}
 use "../lib/examples" {EXAMPLES as BASE}
 use js "virtual:krasl-example-outputs" as OUTPUTS
 use js "virtual:krasl-example-outputs" {images as IMAGES}
+use ts "../types.ts" { type ChartsProps, type ExampleProps, type ExampleWithOutput, type RouteProps }
 
 # the programs themselves (and whether each can run in the browser) come from lib/examples
 let EXAMPLES: list[ExampleWithOutput] = BASE.map(e => {...e, output: OUTPUTS[e.file], images: IMAGES[e.file] ?? []})

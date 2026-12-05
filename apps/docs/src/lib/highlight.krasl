@@ -3,6 +3,7 @@
 # the editor and the site always agree. Shiki's JavaScript regex engine means no WebAssembly, and
 # everything is downloaded lazily: code shows as plain text until the highlighter is ready.
 use js "react" {useSyncExternalStore}
+use ts "../types.ts" { type Highlighter, type Loader, type ShikiTheme, type ThemeRule, type Token }
 
 let GRAMMAR: Loader = () => js`import("../../../../packages/extension-vscode/syntaxes/krasl.tmLanguage.json")`
 

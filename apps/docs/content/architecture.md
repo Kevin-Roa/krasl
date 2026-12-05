@@ -14,7 +14,8 @@
  .krasl source
      │  lexer (on-demand; switches into "foreign mode" at  py> / py { / py` )
      ▼
-   parser ──► AST (Krasl nodes + opaque ForeignStmt / ForeignExpr / foreign fn bodies)
+   parser ──► AST (Krasl nodes + opaque ForeignStmt / ForeignExpr / foreign fn bodies
+     │              + a type AST for annotations, `type` / `interface` declarations and generics)
      │
      │  foreign scanners (per language: strings, comments, brackets)
      │    • find where a block ends
@@ -22,6 +23,7 @@
      │    • top-level definitions → which names to hand back (filtered to the ones used)
      ▼
   code generator ──► JavaScript ES module + line-level source map
+     │    • Krasl types are erased (`x as T`, `x!` and `x satisfies T` become `x`)
      │    • JS/TS blocks are inlined (TS types stripped by sucrase, or your own transform)
      │    • Python/R/Lua blocks become table entries + calls: __m.x(blockId, [inputs])
      ▼
@@ -32,6 +34,29 @@
 ```
 
 In Node, `.krasl` files load through module hooks (`@krasl/krasl/register`), so Krasl and JS modules can import each other and stack traces map back to `.krasl` lines.
+
+## The type system
+
+The [type system](types.md) lives in `@krasl/krasl/types` (`packages/krasl/src/types`). It is tooling: the compiler only parses and erases types, the runtimes never import it, and `krasl check`, the language server and the MCP server all run the same checker.
+
+```
+ .krasl source
+     │  analyzer.js  forgiving token-level pass (the compiler's lexer, with error recovery):
+     │               scopes, declarations, references (also inside types), calls, and the
+     │               conditions guarding each block (for narrowing)
+     ▼
+  infer.js      lazy, memoised inference per expression (the compiler's parser, one expression
+     │          at a time): declared types, literal types, generics, contextual typing, narrowing
+     │    ├─ typeexpr.js  resolves the type AST: names, generics, aliases, interfaces,
+     │    │               keyof / typeof / T[K], conditional and mapped types, utility types
+     │    ├─ relate.js    assignability (structural, with reasons), type argument inference
+     │    └─ model.js     the type representation: unions, intersections, substitution, display
+     ▼
+  checker.js    a token pass (works on broken code) + an AST pass over the whole file
+                (assignments, arguments, returns, members, operators, assertions, implements)
+```
+
+The members and signatures of JavaScript's types come from `js-globals.js`, a catalog generated from TypeScript's lib `.d.ts` files and `@types/node` by `scripts/build-js-globals.mjs`.
 
 ## The bridge protocol
 
@@ -131,5 +156,5 @@ The VS Code extension's TextMate grammar (`packages/extension-vscode/syntaxes/kr
 - Lua C modules aren't supported, because Lua runs in WebAssembly. Pure-Lua packages work.
 - Plain lists and dicts cross by value. If you mutate a passed list inside Python, Krasl doesn't see the change. Return it, or pass a reference type.
 - R in the browser is async-only and can't call back into Krasl.
-- Type annotations are parsed and documented but not checked.
+- Types are checked by `krasl check` and the editor, never at runtime. Types declared in TypeScript files are not read yet (they are `any` in Krasl).
 - Truthiness follows JavaScript (`[]` is truthy). `bool(x)` gives Python semantics.
