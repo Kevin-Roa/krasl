@@ -1,8 +1,10 @@
 // Node.js module hooks: lets `import "./x.krasl"` work from JS and between Krasl modules.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { receiveMessageOnPort } from 'node:worker_threads';
 import { compile } from './compiler/index.js';
-import { getConfig } from './config/state.js';
+import { getConfig, setConfig } from './config/state.js';
+import { loadConfigSync } from './config/load.js';
 import { compileOptions } from './config/normalize.js';
 
 export const RUNTIME_URL = new URL('./runtime/node.js', import.meta.url).href;
@@ -15,12 +17,33 @@ export function compileFile(url) {
   return compile(src, { ...compileOptions(getConfig()), file, runtimeUrl: RUNTIME_URL, sourceMap: 'inline', sourceUrl: url });
 }
 
+/** @type {import('node:worker_threads').MessagePort | null} */
+let configPort = null;
+
+/** Off-thread hooks (module.register): receives the main thread's config updates. */
+export function initialize(data) {
+  configPort = data?.port ?? null;
+  configPort?.unref();
+}
+
+// Apply config updates the main thread sent before this load. Draining synchronously keeps them in
+// order with the import that triggered the load.
+function syncConfig() {
+  if (!configPort) return;
+  for (let m; (m = receiveMessageOnPort(configPort));) {
+    const { config, file } = m.message;
+    if (config) setConfig(config, file);
+    else { const loaded = loadConfigSync({ configFile: file ?? false }); setConfig(loaded.config, loaded.file); }
+  }
+}
+
 export function resolve(specifier, context, next) {
   return next(specifier, context);
 }
 
 export function load(url, context, next) {
   if (KRASL_EXT.test(url.split('?')[0])) {
+    syncConfig();
     const { code } = compileFile(url.split('?')[0]);
     return { format: 'module', source: code, shortCircuit: true };
   }

@@ -7,6 +7,15 @@ import { mergeConfig } from './normalize.js';
 let current = null;
 /** @type {string | null} */
 let source = null;
+/** @type {Set<(config: any, file: string | null) => void>} */
+const listeners = new Set();
+
+/**
+ * Call `fn(config, file)` whenever setConfig() installs a config (`config` is what was passed to
+ * it, before normalizing). Used to mirror the config into an off-thread module hooks thread.
+ * @param {(config: any, file: string | null) => void} fn
+ */
+export function onSetConfig(fn) { listeners.add(fn); }
 
 /**
  * Install `config` as the active config (merged over nothing: it replaces discovery).
@@ -16,6 +25,7 @@ let source = null;
 export function setConfig(config, file = null) {
   current = mergeConfig(config);
   source = file;
+  for (const fn of listeners) fn(config, file);
   return current;
 }
 
