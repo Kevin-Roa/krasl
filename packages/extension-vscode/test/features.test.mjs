@@ -193,7 +193,7 @@ test('type checks (basic): non-callable, argument count, unknown members', async
   console.log('    ' + w.map((x) => x.message).join(' | '));
 });
 
-test('type checks report nothing on the repository programs (basic mode, no false positives)', async () => {
+test('type checks report nothing on the repository programs (basic mode, no errors or warnings)', async () => {
   const files = [];
   const walk = (d) => {
     if (!fs.existsSync(d)) return;
@@ -209,10 +209,10 @@ test('type checks report nothing on the repository programs (basic mode, no fals
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8');
     const doc = s.open(path.basename(f), text, `untitled:${path.relative(repoRoot, f).replace(/\\/g, '/')}`);
-    for (const d of await doc.wait) if (d.severity === 2) problems.push(`${path.relative(repoRoot, f)}:${d.range.start.line + 1}: ${d.message}`);
+    for (const d of await doc.wait) if (d.severity <= 2) problems.push(`${path.relative(repoRoot, f)}:${d.range.start.line + 1}: ${d.message}`);
   }
   assert.deepEqual(problems, []);
-  console.log(`    ${files.length} files, 0 warnings`);
+  console.log(`    ${files.length} files, 0 errors, 0 warnings`);
 });
 
 test('code actions: let -> var, remove unused import, add missing import, string interpolation', async () => {
@@ -293,4 +293,102 @@ test('completion of `use` paths and npm packages, file info for the status bar',
   assert.deepEqual(info.languages, []);
   const info2 = await s.req('krasl/fileInfo', { textDocument: { uri: app.uri } });
   assert.ok(info2.workspaceFiles >= 2);
+});
+
+// ---------------------------------------------------------------- the type system
+
+const TYPED = `type Point = {x: num, y: num}
+interface Named {
+  name: str
+  nick?: str
+}
+fn first[T](xs: list[T]) -> T? => xs[0]
+fn label(v: int | str | nil) -> str {
+  if v == nil { return "none" }
+  if v is str { return v.upper() }
+  "n{v}"
+}
+let p: Point = {x: 1, y: "2"}
+let who: Named = {name: "Ada"}
+let n = 5 as str
+print(p, who, n, first([1]), label(1))
+`;
+
+test('type errors are error diagnostics with TypeScript-style messages', async () => {
+  const doc = s.open('typed.krasl', TYPED);
+  const errs = (await doc.wait).filter((d) => d.severity === 1);
+  const got = errs.map((d) => `${d.code}:${slice(TYPED, d.range)}`);
+  assert.deepEqual(got, ['type-mismatch:{x: 1, y: "2"}', 'bad-cast:5 as str'], JSON.stringify(errs.map((d) => d.message)));
+  assert.match(errs[0].message, /types of property 'y' are incompatible: 'str' is not assignable to 'num'/);
+});
+
+test('hover: type aliases, interfaces, type parameters and narrowed types', async () => {
+  const doc = s.open('typed2.krasl', TYPED);
+  await doc.wait;
+  const hover = async (needle, delta = 0, nth = 0) => (await s.req('textDocument/hover', at(doc, needle, delta, nth))).contents.value;
+  assert.match(await hover('Point = '), /type Point = \{x: num, y: num\}/);
+  assert.match(await hover('Named = '), /interface Named \{\n {2}name: str\n {2}nick\?: str\n\}/);
+  assert.match(await hover('T]) -> T?'), /\(type parameter\) T/);
+  assert.match(await hover('first[T]'), /fn first\[T\]\(xs: list\[T\]\) -> T\?/);
+  // `v` is `str` inside `if v is str`, and `int` after both checks
+  assert.match(await hover('v.upper', 0), /\(parameter\) v: str/);
+  assert.match(await hover('n{v}', 3), /\(parameter\) v: int/);
+  assert.match(await hover('let p', 4), /let p: Point/);
+});
+
+test('completion in type positions offers types, not values', async () => {
+  const text = 'type Point = {x: num}\ninterface Named { name: str }\nlet value = 1\nlet q: \nfn f(a: ) -> \n';
+  const doc = s.open('typecomp.krasl', text);
+  await doc.wait;
+  for (const [needle, delta] of [['let q: ', 7], ['(a: ', 4], ['-> ', 3]]) {
+    const labels = items(await s.req('textDocument/completion', at(doc, needle, delta))).map((i) => i.label);
+    for (const t of ['Point', 'Named', 'int', 'str', 'list', 'Partial', 'HTMLElement']) assert.ok(labels.includes(t), `${needle}: ${t} offered`);
+    for (const v of ['value', 'print', 'let']) assert.ok(!labels.includes(v), `${needle}: ${v} not offered`);
+  }
+});
+
+test('definition, references and rename work on names in types', async () => {
+  const doc = s.open('typenav.krasl', TYPED);
+  await doc.wait;
+  const def = await s.req('textDocument/definition', at(doc, 'Named = ', 0));
+  const loc = Array.isArray(def) ? def[0] : def;
+  assert.equal(loc.range.start.line, 1, 'Named is declared on line 2');
+  const refs = await s.req('textDocument/references', { ...at(doc, 'Point = '), context: { includeDeclaration: true } });
+  assert.equal(refs.length, 2);
+  const edit = await s.req('textDocument/rename', { ...at(doc, 'Point = '), newName: 'Vec' });
+  const out = applyEdits(TYPED, edit.changes[doc.uri]);
+  assert.match(out, /^type Vec = \{x: num, y: num\}/);
+  assert.match(out, /let p: Vec = /);
+  // a type parameter renames within its declaration only
+  const tp = await s.req('textDocument/rename', { ...at(doc, 'first[T]', 6), newName: 'E' });
+  assert.match(applyEdits(TYPED, tp.changes[doc.uri]), /fn first\[E\]\(xs: list\[E\]\) -> E\? => xs\[0\]/);
+});
+
+test('semantic tokens classify type aliases, interfaces, type parameters and builtin types', async () => {
+  const doc = s.open('typetok.krasl', TYPED);
+  await doc.wait;
+  const legend = s.init.capabilities.semanticTokensProvider.legend.tokenTypes;
+  const { data } = await s.req('textDocument/semanticTokens/full', { textDocument: { uri: doc.uri } });
+  const lines = TYPED.split('\n');
+  const toks = [];
+  let line = 0, ch = 0;
+  for (let k = 0; k < data.length; k += 5) {
+    line += data[k];
+    ch = data[k] === 0 ? ch + data[k + 1] : data[k + 1];
+    toks.push(`${lines[line].slice(ch, ch + data[k + 2])}:${legend[data[k + 3]]}`);
+  }
+  for (const t of ['Point:type', 'Named:interface', 'T:typeParameter', 'num:type', 'str:type']) assert.ok(toks.includes(t), `${t} in ${toks.join(' ')}`);
+});
+
+test('a type imported without `type` is an error with a quick fix', async () => {
+  s.write('shapes.krasl', 'export type Point = {x: num, y: num}\nexport fn origin() -> Point => {x: 0, y: 0}\n');
+  const text = 'use "./shapes" { Point, origin }\nlet p: Point = origin()\nprint(p)\n';
+  const doc = s.open('useshapes.krasl', text);
+  const d = (await doc.wait).find((x) => x.code === 'type-import');
+  assert.ok(d, 'type-import diagnostic');
+  assert.equal(slice(text, d.range), 'Point');
+  const actions = await s.req('textDocument/codeAction', { textDocument: { uri: doc.uri }, range: d.range, context: { diagnostics: [d] } });
+  const fix = actions.find((x) => /with 'type'/.test(x.title));
+  assert.ok(fix, 'quick fix offered');
+  assert.equal(applyEdits(text, fix.edit.changes[doc.uri]).split('\n')[0], 'use "./shapes" { type Point, origin }');
 });

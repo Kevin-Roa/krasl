@@ -158,6 +158,23 @@ test('declarations, builtins and keywords', () => {
   has('#[ outer #[ inner ]# still ]# let', 'let', 'storage.type.krasl');
 });
 
+test('types: declarations, annotations, generics and assertions', () => {
+  has('type Pair[A, B] = [A, B]', 'type', 'storage.type.type.krasl');
+  has('type Pair[A, B] = [A, B]', 'Pair', 'entity.name.type.alias.krasl');
+  has('type Pair[A, B] = [A, B]', 'A', 'entity.name.type.parameter.krasl');
+  has('export interface Named extends Base { name: str }', 'Named', 'entity.name.type.interface.krasl');
+  has('export interface Named extends Base { name: str }', 'Base', 'entity.name.type.krasl');
+  has('class Dog implements Pet { }', 'implements', 'storage.modifier.implements.krasl');
+  has('let n: int = 1', 'int', 'support.type.primitive.krasl');
+  has('let p: Point? = nil', 'Point', 'entity.name.type.krasl');
+  has('fn first(xs) -> list[T]? { }', 'T', 'entity.name.type.krasl');
+  has('let x = y satisfies Shape', 'satisfies', 'keyword.operator.expression.satisfies.krasl');
+  // `type` stays an ordinary name elsewhere; a function type in a parameter does not leak
+  lacks('let type = 1', 'type', 'storage.type.type.krasl');
+  lacks('print(type(x))', 'type', 'storage.type.type.krasl');
+  has('fn on(f: fn() -> nil) -> nil { }\nlet z = 1', 'let', 'storage.type.krasl');
+});
+
 // Every example program must leave the tokenizer back at the top level at end of file:
 // a dangling begin/end rule means some construct leaked.
 const files = [];

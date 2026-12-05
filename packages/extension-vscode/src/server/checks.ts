@@ -1,25 +1,13 @@
-// Unused-symbol diagnostics, conservative type checks, inlay hints and code actions.
+// Editor features on top of the type system: unused-declaration hints, inlay hints and code
+// actions. Type checking itself lives in `@krasl/krasl/types` (typeIssues).
 import * as path from 'node:path';
 import {
-  type Analysis, type Sym, type Call, resolve, classMembers, enclosingClassAt, regionAt, tokenAt, positionAt, refAt,
-} from './analyzer';
-import { BUILTINS } from './builtins';
-import { jsGlobal } from './jsglobals';
-import {
-  type Type, inferFor, isCertain, show, callableParams, jsGlobalType, type ParamInfo,
-} from './types';
+  type Analysis, type Call, type Type, type ParamInfo, type Issue, resolve, regionAt, tokenAt, positionAt, refAt,
+  BUILTINS, inferFor, show, callableParams, jsGlobalType,
+} from '@krasl/krasl/types';
 import { KEYWORDS } from 'krasl-lexer';
 
-export interface Issue {
-  start: number;
-  end: number;
-  message: string;
-  severity: 'error' | 'warning' | 'info' | 'hint';
-  code: string;
-  unnecessary?: boolean;
-  /** offset of the declaration the issue is about */
-  symStart?: number;
-}
+export type { Issue };
 
 // ------------------------------------------------------------------ unused declarations
 
@@ -27,7 +15,7 @@ export function unusedIssues(a: Analysis): Issue[] {
   const out: Issue[] = [];
   for (const s of a.symbols) {
     if (!s.scope || s.exported || s.name.startsWith('_')) continue;
-    if (!['constant', 'variable', 'import', 'function', 'class'].includes(s.kind)) continue;
+    if (!['constant', 'variable', 'import', 'function', 'class', 'type', 'interface'].includes(s.kind)) continue;
     if (s.iter || s.catchVar || s.matchSubject || s.lambda) continue;
     // positional placeholders in list destructuring (`let [_, b] = ...` style) are intentional
     if (s.path && s.path.some((p) => typeof p === 'number')) continue;
@@ -42,18 +30,14 @@ export function unusedIssues(a: Analysis): Issue[] {
     if (reads.length) continue;
     const message = s.kind === 'import' ? `'${s.name}' is imported but never used`
       : refs.length ? `'${s.name}' is assigned but never read`
-        : s.kind === 'function' ? `function '${s.name}' is never called` : s.kind === 'class' ? `class '${s.name}' is never used` : `'${s.name}' is declared but never used`;
+        : s.kind === 'function' ? `function '${s.name}' is never called` : s.kind === 'class' ? `class '${s.name}' is never used`
+          : s.kind === 'type' || s.kind === 'interface' ? `${s.kind === 'type' ? 'type' : 'interface'} '${s.name}' is never used` : `'${s.name}' is declared but never used`;
     out.push({ start: s.start, end: s.end, message, severity: 'hint', code: 'unused', unnecessary: true, symStart: s.start });
   }
   return out;
 }
 
-// ------------------------------------------------------------------ type checks
-
-const NOT_CALLABLE = new Set(['int', 'float', 'num', 'str', 'bool', 'nil', 'list', 'set', 'dict', 'range', 'bigint']);
-const OBJECT_PROTO = new Set(['toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'constructor', '__proto__']);
-
-export type CheckMode = 'off' | 'basic' | 'strict';
+// ------------------------------------------------------------------ callees
 
 /** Callee type of a call record. */
 export function calleeType(a: Analysis, c: Call): Type | null {
@@ -63,147 +47,6 @@ export function calleeType(a: Analysis, c: Call): Type | null {
   const recv = inf.receiverType(c.objStart, c.calleeStart);
   const m = inf.member(recv, c.name);
   return m ? m.type() : null;
-}
-
-function isLocalClassChain(a: Analysis, cls: Sym): boolean {
-  for (let c: Sym | undefined = cls, k = 0; c && k < 20; k++) {
-    if (!c.superName) return true;
-    const sup: Sym | undefined = resolve(a, c.superName, c.start);
-    if (!sup || sup.kind !== 'class') return false;
-    c = sup;
-  }
-  return false;
-}
-
-/** Classes in this file that extend `cls` (directly or not). */
-function subclasses(a: Analysis, cls: Sym): Sym[] {
-  const out: Sym[] = [];
-  for (const c of a.symbols) {
-    if (c.kind !== 'class' || c === cls) continue;
-    for (let p: Sym | undefined = c, k = 0; p && k < 20; k++) {
-      const sup: Sym | undefined = p.superName ? resolve(a, p.superName, p.start) : undefined;
-      if (sup === cls) { out.push(c); break; }
-      p = sup && sup.kind === 'class' ? sup : undefined;
-    }
-  }
-  return out;
-}
-
-export function typeIssues(a: Analysis, mode: CheckMode): Issue[] {
-  if (mode === 'off') return [];
-  const out: Issue[] = [];
-  const inf = inferFor(a);
-  const strict = mode === 'strict';
-  const warn = (start: number, end: number, message: string, code: string) => out.push({ start, end, message, severity: 'warning', code });
-
-  // calls: non-callable values, argument counts
-  for (const c of a.calls) {
-    if (!c.name || regionAt(a, c.open)) continue;
-    if (!c.dotted && !c.optional) {
-      const ref = refAt(a, c.calleeStart);
-      const sym = ref?.sym;
-      if (sym && (sym.kind === 'constant' || (strict && sym.kind === 'variable')) && !sym.annotation) {
-        const t = inf.typeOfSym(sym);
-        if (isCertain(t) && NOT_CALLABLE.has(t.k)) { warn(c.calleeStart, c.calleeEnd, `'${c.name}' is not callable: it is ${show(t)}`, 'not-callable'); continue; }
-      }
-    }
-    let target: Sym | undefined;
-    let targetA = a;
-    if (!c.dotted) {
-      const sym = refAt(a, c.calleeStart)?.sym;
-      if (sym && (sym.kind === 'function' || sym.kind === 'class')) target = sym;
-      else if (sym && sym.kind === 'import') {
-        const t = inf.typeOfSym(sym);
-        if (t.k === 'fn' && t.sym && t.a && (t.sym.kind === 'function')) { target = t.sym; targetA = t.a; }
-        if (t.k === 'class') { target = t.sym; targetA = t.a; }
-      }
-    } else {
-      const recv = inf.receiverType(c.objStart, c.calleeStart);
-      if (recv.k === 'instance' || recv.k === 'class') {
-        const m = classMembers(recv.a, recv.sym).find((s) => s.name === c.name);
-        if (m && m.kind === 'method' && (recv.k === 'class') === !!m.isStatic) { target = m; targetA = recv.a; }
-      }
-    }
-    if (!target) continue;
-    let params = target.params;
-    if (target.kind === 'class') {
-      const init = classMembers(targetA, target).find((m) => m.name === 'init');
-      if (!init) continue;
-      params = init.params;
-    }
-    if (!params || params.some((p) => p.rest)) continue;
-    if (c.args.some((x) => x.spread || /^\*\*/.test(a.src.slice(x.start, x.start + 2)))) continue;
-    const positional = c.args.filter((x) => !x.name).length;
-    const name = target.kind === 'class' ? target.name : `${target.name}()`;
-    if (positional > params.length) {
-      const extra = c.args.filter((x) => !x.name)[params.length];
-      warn(extra.start, c.args[c.args.length - 1].end, `${name} takes ${params.length} argument${params.length === 1 ? '' : 's'}, but ${positional} were given`, 'arg-count');
-      continue;
-    }
-    if (strict) {
-      const names = new Set(params.map((p) => p.name));
-      for (const x of c.args) if (x.name && !names.has(x.name)) warn(x.nameStart ?? x.start, x.end, `${name} has no parameter named '${x.name}'`, 'unknown-arg');
-      const given = new Set(c.args.filter((x) => x.name).map((x) => x.name!));
-      const missing = params.slice(positional).filter((p) => !p.default && !given.has(p.name));
-      if (missing.length) warn(c.calleeStart, c.close, `${name} is missing argument${missing.length > 1 ? 's' : ''} ${missing.map((p) => `'${p.name}'`).join(', ')}`, 'arg-count');
-    }
-  }
-
-  // members on closed shapes: dict literals that never escape, Krasl class instances
-  const writtenMembers = new Set(a.members.filter((m) => m.write).map((m) => m.name));
-  for (const m of a.members) {
-    if (m.write || regionAt(a, m.start)) continue;
-    // `x?.name`, `x.name?.y`, `x.name ?? d`: the code expects the member may be missing
-    if (a.src.startsWith('?.', m.dot) || /^\s*(\?\.|\?\?)/.test(a.src.slice(m.end, m.end + 8))) continue;
-    const recvText = a.src.slice(m.objStart, m.dot).trim();
-    if (!/^[A-Za-z_]\w*$/.test(recvText)) continue;
-    if (recvText === 'self') {
-      const cls = enclosingClassAt(a, m.start);
-      if (!cls || !isLocalClassChain(a, cls) || writtenMembers.has(m.name)) continue;
-      const known = new Set(classMembers(a, cls).map((s) => s.name));
-      for (const sub of subclasses(a, cls)) for (const s of classMembers(a, sub)) known.add(s.name);
-      if (known.has('__getattr__') || known.has(m.name) || OBJECT_PROTO.has(m.name)) continue;
-      warn(m.start, m.end, `'${m.name}' is not a field or method of ${cls.name}`, 'unknown-member');
-      continue;
-    }
-    const ref = refAt(a, m.objStart);
-    const sym = ref?.sym;
-    if (!sym || sym.annotation || sym.path) continue;
-    if (sym.kind === 'constant' && sym.init) {
-      const t = inf.typeOfSym(sym);
-      if (t.k === 'dict' && t.fields && !t.open && t.fields.size > 0) {
-        // every use of the binding must be a member read on it (otherwise keys may be added elsewhere)
-        const refs = a.refsBySym.get(sym) ?? [];
-        const memberRecv = new Set(a.members.filter((x) => !x.write).map((x) => x.objStart));
-        const closed = refs.every((r) => !r.foreign && memberRecv.has(r.start) && /^\s*\??\.\s*[A-Za-z_]/.test(a.src.slice(r.end, r.end + 40)));
-        if (closed && !t.fields.has(m.name) && !OBJECT_PROTO.has(m.name)) {
-          warn(m.start, m.end, `'${m.name}' does not exist on ${show(t)}`, 'unknown-member');
-        }
-        continue;
-      }
-    }
-    if (sym.kind === 'constant' || sym.kind === 'variable') {
-      const t = inf.typeOfSym(sym);
-      if (t.k === 'instance' && t.a === a && isLocalClassChain(a, t.sym) && !writtenMembers.has(m.name)) {
-        const known = new Set(classMembers(a, t.sym).map((s) => s.name));
-        for (const sub of subclasses(a, t.sym)) for (const s of classMembers(a, sub)) known.add(s.name);
-        if (!known.has(m.name) && !known.has('__getattr__') && !OBJECT_PROTO.has(m.name)) {
-          warn(m.start, m.end, `'${m.name}' is not a field or method of ${t.sym.name}`, 'unknown-member');
-        }
-      } else if (strict && isCertain(t) && ['str', 'list', 'int', 'float', 'num', 'bool'].includes(t.k)) {
-        if (!inf.member(t, m.name)) warn(m.start, m.end, `'${m.name}' does not exist on ${show(t)}`, 'unknown-member');
-      }
-    }
-  }
-
-  // strict: names that are not declared anywhere we can see
-  if (strict) {
-    for (const r of a.refs) {
-      if (r.sym || r.foreign || BUILTINS.has(r.name) || jsGlobal(r.name) || KEYWORDS.has(r.name)) continue;
-      warn(r.start, r.end, `cannot find name '${r.name}'`, 'undefined-name');
-    }
-  }
-  return out;
 }
 
 // ------------------------------------------------------------------ inlay hints
@@ -383,6 +226,13 @@ export function concatToInterpolation(a: Analysis, off: number): Action | null {
   }
   out += '"';
   return { title: 'Convert to string interpolation', kind: 'refactor.rewrite', edits: [{ start: toks[s].s, end: toks[e].e, text: out }] };
+}
+
+/** `use "./x" { Point }` where Point is a type -> `use "./x" { type Point }`. */
+export function typeImportFix(a: Analysis, off: number): Action | null {
+  const t = tokenAt(a, off);
+  if (!t || t.t !== 'id') return null;
+  return { title: `Import '${t.v}' with 'type'`, kind: 'quickfix', preferred: true, edits: [{ start: t.s, end: t.s, text: 'type ' }] };
 }
 
 /** Names used but not declared (candidates for "add import"). */

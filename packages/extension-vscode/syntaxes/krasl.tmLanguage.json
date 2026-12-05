@@ -43,6 +43,12 @@
           "include": "#use"
         },
         {
+          "include": "#type-declarations"
+        },
+        {
+          "include": "#annotations"
+        },
+        {
           "include": "#declarations"
         },
         {
@@ -830,6 +836,182 @@
           "name": "keyword.other.language.krasl"
         }
       }
+    },
+    "type-declarations": {
+      "patterns": [
+        {
+          "begin": "(?<![.$\\w])(type)\\s+([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)(?=\\s*(?:\\[|=))",
+          "end": "(?==)|$",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.type.krasl"
+            },
+            "2": {
+              "name": "entity.name.type.alias.krasl"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#type-params"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.$\\w])(interface)\\s+([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)(?=\\s*(?:\\[|\\{|extends\\b))",
+          "end": "(?=\\{)|$",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.interface.krasl"
+            },
+            "2": {
+              "name": "entity.name.type.interface.krasl"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#type-params"
+            },
+            {
+              "name": "storage.modifier.krasl",
+              "match": "\\bextends\\b"
+            },
+            {
+              "include": "#type-expr"
+            }
+          ]
+        },
+        {
+          "name": "storage.modifier.implements.krasl",
+          "match": "(?<![.$])\\bimplements\\b"
+        },
+        {
+          "name": "keyword.operator.expression.satisfies.krasl",
+          "match": "(?<=[\\w)\\]}\"'!]\\s)satisfies\\b"
+        }
+      ]
+    },
+    "type-params": {
+      "begin": "\\[",
+      "end": "\\]",
+      "patterns": [
+        {
+          "name": "storage.modifier.krasl",
+          "match": "\\bextends\\b"
+        },
+        {
+          "match": "(?<=[\\[,])\\s*([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.parameter.krasl"
+            }
+          }
+        },
+        {
+          "include": "#type-expr"
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "begin": "(->)",
+          "end": "(?=[),\\]}]|\\{|=>|;)|$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.separator.return-type.krasl"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#type-expr"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(let|var)\\s+([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)\\s*(:)(?!:)",
+          "end": "(?==|;)|$",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.krasl"
+            },
+            "2": {
+              "name": "variable.other.declaration.krasl"
+            },
+            "3": {
+              "name": "punctuation.separator.annotation.krasl"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#type-expr"
+            }
+          ]
+        }
+      ]
+    },
+    "type-expr": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#type-expr"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#type-expr"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#type-expr"
+            }
+          ]
+        },
+        {
+          "name": "constant.language.krasl",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "keyword.operator.type.krasl",
+          "match": "\\b(keyof|typeof|readonly|infer|extends)\\b"
+        },
+        {
+          "name": "storage.type.function.krasl",
+          "match": "\\bfn\\b"
+        },
+        {
+          "name": "support.type.primitive.krasl",
+          "match": "\\b(int|float|num|number|str|string|bool|boolean|nil|None|void|any|unknown|never|bigint|range|list|set|dict|tuple|object|fn|Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|NonNullable|ReturnType|Parameters|InstanceType|Awaited)\\b"
+        },
+        {
+          "name": "entity.name.type.krasl",
+          "match": "[A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*"
+        },
+        {
+          "name": "keyword.operator.type.krasl",
+          "match": "[|&?]|->"
+        }
+      ]
     },
     "declarations": {
       "patterns": [

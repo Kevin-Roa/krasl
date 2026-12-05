@@ -65,6 +65,10 @@ export const STRING_TAGS = [
 const KEYWORDS_CONTROL = ['if', 'elif', 'else', 'match', 'for', 'in', 'while', 'loop', 'break', 'continue', 'return', 'try', 'catch', 'finally', 'throw', 'yield', 'await', 'defer', 'do'];
 const KEYWORDS_STORAGE = ['let', 'var', 'fn', 'class', 'async', 'static', 'export', 'as', 'new', 'extends'];
 const BUILTIN_CONSTANTS = ['pi', 'inf', 'nan'];
+// builtin type names (src/types/typeexpr.js PRIMITIVE_TYPES / GENERIC_TYPES)
+const BUILTIN_TYPES = ['int', 'float', 'num', 'number', 'str', 'string', 'bool', 'boolean', 'nil', 'None', 'void', 'any', 'unknown', 'never',
+  'bigint', 'range', 'list', 'set', 'dict', 'tuple', 'object', 'fn', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit', 'Record', 'Exclude',
+  'Extract', 'NonNullable', 'ReturnType', 'Parameters', 'InstanceType', 'Awaited'];
 const BUILTIN_VARIABLES = ['args', 'env', 'json', 'polyglot'];
 const builtinFns = [...BUILTIN_NAMES].filter((n) => !BUILTIN_CONSTANTS.includes(n)).sort((a, b) => b.length - a.length);
 
@@ -86,6 +90,8 @@ repo.statements = {
     { include: '#foreign-inline' },
     { include: '#strings' },
     { include: '#use' },
+    { include: '#type-declarations' },
+    { include: '#annotations' },
     { include: '#declarations' },
     { include: '#keywords' },
     { include: '#numbers' },
@@ -157,6 +163,66 @@ for (const f of FOREIGN) {
 repo.use = {
   match: `\\b(use)\\s+(?:(${alt(FOREIGN.flatMap((f) => f.tags))})\\s+(?=["'\`A-Za-z_]))?`,
   captures: { 1: { name: 'keyword.control.import.krasl' }, 2: tagCapture },
+};
+
+// ---- types -----------------------------------------------------------------
+// `type Name[T] = ...` and `interface Name[T] extends A { ... }` (contextual keywords)
+repo['type-declarations'] = {
+  patterns: [
+    {
+      begin: `(?<![.$\\w])(type)\\s+(${ID})(?=\\s*(?:\\[|=))`,
+      end: '(?==)|$',
+      beginCaptures: { 1: { name: 'storage.type.type.krasl' }, 2: { name: 'entity.name.type.alias.krasl' } },
+      patterns: [{ include: '#type-params' }],
+    },
+    {
+      begin: `(?<![.$\\w])(interface)\\s+(${ID})(?=\\s*(?:\\[|\\{|extends\\b))`,
+      end: '(?=\\{)|$',
+      beginCaptures: { 1: { name: 'storage.type.interface.krasl' }, 2: { name: 'entity.name.type.interface.krasl' } },
+      patterns: [{ include: '#type-params' }, { name: 'storage.modifier.krasl', match: '\\bextends\\b' }, { include: '#type-expr' }],
+    },
+    { name: 'storage.modifier.implements.krasl', match: '(?<![.$])\\bimplements\\b' },
+    { name: 'keyword.operator.expression.satisfies.krasl', match: "(?<=[\\w)\\]}\"'!]\\s)satisfies\\b" },
+  ],
+};
+repo['type-params'] = {
+  begin: '\\[', end: '\\]',
+  patterns: [
+    { name: 'storage.modifier.krasl', match: '\\bextends\\b' },
+    { match: `(?<=[\\[,])\\s*(${ID})`, captures: { 1: { name: 'entity.name.type.parameter.krasl' } } },
+    { include: '#type-expr' },
+  ],
+};
+// the type after `->` and in `let x: T` / `var x: T`
+repo.annotations = {
+  patterns: [
+    {
+      begin: '(->)', end: '(?=[),\\]}]|\\{|=>|;)|$',
+      beginCaptures: { 1: { name: 'punctuation.separator.return-type.krasl' } },
+      patterns: [{ include: '#type-expr' }],
+    },
+    {
+      begin: `\\b(let|var)\\s+(${ID})\\s*(:)(?!:)`, end: '(?==|;)|$',
+      beginCaptures: { 1: { name: 'storage.type.krasl' }, 2: { name: 'variable.other.declaration.krasl' }, 3: { name: 'punctuation.separator.annotation.krasl' } },
+      patterns: [{ include: '#type-expr' }],
+    },
+  ],
+};
+repo['type-expr'] = {
+  patterns: [
+    { include: '#comments' },
+    { include: '#strings' },
+    { include: '#numbers' },
+    { begin: '\\(', end: '\\)', patterns: [{ include: '#type-expr' }] },
+    { begin: '\\[', end: '\\]', patterns: [{ include: '#type-expr' }] },
+    { begin: '\\{', end: '\\}', patterns: [{ include: '#type-expr' }] },
+    { name: 'constant.language.krasl', match: '\\b(true|false)\\b' },
+    { name: 'keyword.operator.type.krasl', match: '\\b(keyof|typeof|readonly|infer|extends)\\b' },
+    { name: 'storage.type.function.krasl', match: '\\bfn\\b' },
+    { name: 'support.type.primitive.krasl', match: `\\b(${BUILTIN_TYPES.join('|')})\\b` },
+    { name: 'entity.name.type.krasl', match: ID },
+    { name: 'keyword.operator.type.krasl', match: '[|&?]|->' },
+  ],
 };
 
 repo.declarations = {

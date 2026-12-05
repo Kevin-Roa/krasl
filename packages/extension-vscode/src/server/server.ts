@@ -6,8 +6,9 @@
 // - definition, references, rename, highlights, call hierarchy, document / workspace symbols
 // - semantic tokens, folding, selection ranges, document links, formatting, code actions, code lens
 //
-// Everything except diagnostics-from-the-compiler runs on a forgiving token-level analysis
-// (analyzer.ts) with on-demand type inference (types.ts), so it keeps working on half-typed code.
+// Everything except diagnostics-from-the-compiler runs on the Krasl type system
+// (`@krasl/krasl/types`): a forgiving token-level analysis with on-demand type inference, so it
+// keeps working on half-typed code. Type checking is the same checker `krasl check` runs.
 import {
   createConnection, ProposedFeatures, TextDocuments, TextDocumentSyncKind, ResponseError, ErrorCodes,
   type InitializeParams, type InitializeResult, type Diagnostic, DiagnosticSeverity, DiagnosticTag,
@@ -26,20 +27,19 @@ import * as path from 'node:path';
 import {
   type Analysis, type Sym, type SymKind, analyze, offsetAt, positionAt, visibleSymbols, resolve,
   regionAt, inString, inComment, wordAt, callContext, tokenAt, tokenIndexBefore, chainStartIn,
-  symbolAt,
-} from './analyzer';
-import { BUILTINS, KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc, type BuiltinDoc } from './builtins';
+  symbolAt, BUILTINS, KEYWORD_DOCS, TYPE_KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc, type BuiltinDoc,
+  type Type, inferFor, setInferHost, show, showExpanded, callableParams, jsGlobalType, type MemberInfo,
+  jsGlobal, jsGlobalNames, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES,
+} from '@krasl/krasl/types';
 import { buildEmbeddedDocument } from './embedded';
 import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo } from '../shared/protocol';
-import { type Type, inferFor, setInferHost, show, callableParams, jsGlobalType, type MemberInfo } from './types';
-import { jsGlobal, jsGlobalNames } from './jsglobals';
 import { Workspace, uriToPath, pathToUri, resolveUseFile, samePath, isKraslFile } from './workspace';
 import { Navigator, type Doc, type Target, ownerClass } from './navigation';
 import { semanticTokens, foldingRanges, selectionChain, TOKEN_TYPES, TOKEN_MODIFIERS } from './structure';
 import { formatEdits } from './format';
 import {
-  unusedIssues, typeIssues, inlayHints, fixLetReassign, unusedFixes, addImportAction, concatToInterpolation,
-  undefinedRefAt, calleeType, type CheckMode, type Issue, type Action,
+  unusedIssues, inlayHints, fixLetReassign, unusedFixes, addImportAction, concatToInterpolation,
+  undefinedRefAt, calleeType, typeImportFix, type Action,
 } from './checks';
 import { SNIPPETS } from './snippets';
 
@@ -151,22 +151,33 @@ const COMPLETION_KIND: Record<SymKind, CompletionItemKind> = {
   function: CompletionItemKind.Function, class: CompletionItemKind.Class,
   method: CompletionItemKind.Method, field: CompletionItemKind.Field, property: CompletionItemKind.Property,
   parameter: CompletionItemKind.Variable, import: CompletionItemKind.Module, foreign: CompletionItemKind.Variable,
+  type: CompletionItemKind.Struct, interface: CompletionItemKind.Interface, typeParam: CompletionItemKind.TypeParameter,
 };
 const SYMBOL_KIND: Record<SymKind, SymbolKind> = {
   variable: SymbolKind.Variable, constant: SymbolKind.Constant, function: SymbolKind.Function,
   class: SymbolKind.Class, method: SymbolKind.Method, field: SymbolKind.Field, property: SymbolKind.Property,
   parameter: SymbolKind.Variable, import: SymbolKind.Module, foreign: SymbolKind.Variable,
+  type: SymbolKind.Struct, interface: SymbolKind.Interface, typeParam: SymbolKind.TypeParameter,
 };
 const KIND_LABEL: Record<SymKind, string> = {
   variable: 'variable', constant: 'constant', function: 'function', class: 'class', method: 'method',
   field: 'field', property: 'property', parameter: 'parameter', import: 'import', foreign: 'foreign name',
+  type: 'type alias', interface: 'interface', typeParam: 'type parameter',
 };
 const LANG_NAMES: Record<string, string> = { py: 'Python', r: 'R', lua: 'Lua', js: 'JavaScript', ts: 'TypeScript', krasl: 'Krasl' };
 
-/** One-line declaration with its type: `let total: int`, `fn add(a, b) -> int`. */
-function declLabel(a: Analysis, sym: Sym): string {
+/**
+ * One-line declaration with its type: `let total: int`, `fn add(a, b) -> int`. At a reference
+ * (`at`), variables and parameters show the type they are narrowed to there.
+ */
+function declLabel(a: Analysis, sym: Sym, at?: number): string {
   const inf = inferFor(a);
-  const ty = (() => { try { return show(inf.typeOfSym(sym)); } catch { return 'unknown'; } })();
+  const ty = (() => {
+    try {
+      if (at !== undefined && (sym.kind === 'constant' || sym.kind === 'variable' || sym.kind === 'parameter')) return show(inf.identType(sym.name, at));
+      return show(inf.typeOfSym(sym));
+    } catch { return 'unknown'; }
+  })();
   const owner = ownerClass(a, sym);
   switch (sym.kind) {
     case 'constant': return `let ${sym.name}: ${ty}`;
@@ -176,9 +187,22 @@ function declLabel(a: Analysis, sym: Sym): string {
       if (sym.matchSubject) return `(match) ${sym.name}: ${ty}`;
       return `var ${sym.name}: ${ty}`;
     case 'parameter': return `(parameter) ${sym.name}: ${ty}`;
-    case 'field': return `(field) ${owner ? owner.name + '.' : ''}${sym.name}: ${ty}`;
+    case 'type': {
+      // the expansion of the alias
+      const tps = sym.typeParams?.length ? `[${sym.typeParams.map((t) => t.name).join(', ')}]` : '';
+      let body = '';
+      try { body = showExpanded(inf.declType(sym, null, () => {})); } catch { body = ''; }
+      return `type ${sym.name}${tps} = ${body && body !== 'unknown' ? body : sym.detail.replace(/^.*?=\s*/, '')}`;
+    }
+    case 'interface': {
+      const members = sym.children.map((c) => `  ${c.detail.replace(`${sym.name}.`, '')}`);
+      return `${sym.detail.replace(/^export\s+/, '')} {\n${members.join('\n')}\n}`;
+    }
+    case 'typeParam': return sym.detail;
+    case 'field': if (sym.memberOf) return `(property) ${sym.memberOf.name}.${sym.name}: ${ty}`; return `(field) ${owner ? owner.name + '.' : ''}${sym.name}: ${ty}`;
     case 'property': return `(property) ${owner ? owner.name + '.' : ''}${sym.name}: ${show(inf.returnType(sym))}`;
     case 'function': case 'method': {
+      if (sym.memberOf) return `(method) ${sym.detail}`;
       if (sym.annotation) return sym.detail;
       let ret = 'unknown';
       try { ret = show(inf.returnType(sym)); } catch { /* keep unknown */ }
@@ -190,11 +214,11 @@ function declLabel(a: Analysis, sym: Sym): string {
   }
 }
 
-function symMarkdown(a: Analysis, sym: Sym, where = ''): string {
+function symMarkdown(a: Analysis, sym: Sym, where = '', at?: number): string {
   let info = `*${KIND_LABEL[sym.kind]}*`;
   if (sym.kind === 'foreign') info += ` defined in embedded ${LANG_NAMES[sym.lang ?? 'py'] ?? sym.lang} code`;
   info += ` — line ${lineOf(a, sym)}${where}`;
-  return '```krasl\n' + declLabel(a, sym) + '\n```\n\n' + info;
+  return '```krasl\n' + declLabel(a, sym, at) + '\n```\n\n' + info;
 }
 
 function builtinMarkdown(b: BuiltinDoc): string {
@@ -485,6 +509,8 @@ connection.onCompletion((params) => {
       return { isIncomplete: false, items: members.map((m, k) => memberItem(m, m.sym ? '0' : k < 0 ? '1' : '1')) };
     }
 
+    if (inTypePosition(a, wordStart)) return typeCompletions(a, off, w && w.start < off ? w.start : -1);
+
     const items: CompletionItem[] = [];
     if (/^\s*use\s+\w*$/.test(lineText)) {
       for (const tag of ['py', 'r', 'lua', 'js', 'ts']) items.push({ label: tag, kind: CompletionItemKind.Keyword, detail: `use ${LANGUAGE_TAGS[tag]} module`, sortText: '0' + tag });
@@ -534,6 +560,71 @@ connection.onCompletion((params) => {
     return [];
   }
 });
+
+/** Is `off` where a type is written (`let x: |`, `-> |`, `as |`, inside an annotation)? */
+function inTypePosition(a: Analysis, off: number): boolean {
+  if (a.annotations.some(([s, e]) => s <= off && off <= e)) return true;
+  const k = tokenIndexBefore(a, off);
+  const prev = a.tokens[k];
+  if (!prev) return false;
+  if (prev.t === 'op' && prev.v === '->') return true;
+  if ((prev.t === 'kw' && prev.v === 'as' && !/^\s*(use|export)\b/.test(a.src.slice(a.lineStarts[positionAt(a, off).line], off))) ||
+    (prev.t === 'id' && (prev.v === 'satisfies' || prev.v === 'implements'))) return true;
+  if (prev.t === 'op' && prev.v === ':') {
+    // `let x:` / `fn f(a:` / `, b:` inside parentheses / a class field `name:`
+    const name = a.tokens[k - 1], before = a.tokens[k - 2];
+    if (!name || name.t !== 'id') return false;
+    if (before && before.t === 'kw' && (before.v === 'let' || before.v === 'var')) return true;
+    if (before && before.t === 'op' && (before.v === '(' || before.v === ',' || before.v === '[')) {
+      // the innermost open bracket must be a paren or bracket (not a dict literal)
+      let depth = 0;
+      for (let j = k - 1; j >= 0; j--) {
+        const t = a.tokens[j];
+        if (t.t !== 'op') continue;
+        if (t.v === ')' || t.v === ']' || t.v === '}') depth++;
+        else if (t.v === '(' || t.v === '[' || t.v === '{') { if (depth === 0) return t.v !== '{'; depth--; }
+      }
+      return false;
+    }
+    const cls = a.symbols.find((s) => s.kind === 'class' && s.body && s.body.start <= off && off <= s.body.end);
+    return !!cls && !!name.nl;
+  }
+  return false;
+}
+
+/** Types visible at `off`: declarations, the builtin types, and JavaScript classes. */
+function typeCompletions(a: Analysis, off: number, wordStart: number): CompletionItem[] {
+  const items: CompletionItem[] = [];
+  const seen = new Set<string>();
+  for (const s of visibleSymbols(a, off)) {
+    if (s.start === wordStart) continue;
+    if (!['class', 'type', 'interface', 'typeParam', 'import'].includes(s.kind)) continue;
+    if (s.kind === 'import' && s.use && s.use.lang !== 'krasl' && s.use.name !== null) continue;
+    seen.add(s.name);
+    items.push(symbolItem(a, s, '0'));
+  }
+  // types declared later in the module (types are hoisted)
+  for (const s of a.root.symbols) {
+    if (seen.has(s.name) || !['class', 'type', 'interface'].includes(s.kind)) continue;
+    seen.add(s.name);
+    items.push(symbolItem(a, s, '0'));
+  }
+  for (const name of BUILTIN_TYPE_NAMES) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    items.push({ label: name, kind: CompletionItemKind.TypeParameter, detail: 'Krasl type', sortText: '1' + name });
+  }
+  for (const kw of ['keyof', 'typeof', 'readonly']) items.push({ label: kw, kind: CompletionItemKind.Keyword, sortText: '3' + kw });
+  if (settings.completion.jsGlobals) {
+    for (const name of jsGlobalNames()) {
+      if (seen.has(name) || !/^[A-Z]/.test(name) || name.includes('$')) continue;
+      const g = jsGlobal(name)!;
+      if (g.f) continue;
+      items.push({ label: name, kind: CompletionItemKind.Class, detail: `${g.o === 'dom' ? 'browser' : g.o === 'node' ? 'Node.js' : 'JS'} type`, documentation: g.d ? md(g.d) : undefined, sortText: '6' + name });
+    }
+  }
+  return items;
+}
 
 // ------------------------------------------------------------------ hover
 
@@ -604,11 +695,15 @@ connection.onHover((params): Hover | null => {
         const f = nav.followImport(doc, sym);
         if (f) return hover(symMarkdown(f.doc.a, f.sym, ` of ${path.basename(f.doc.file ?? f.doc.uri)}`) + '\n\n```krasl\n' + sym.detail + '\n```');
       }
-      return hover(symMarkdown(a, sym));
+      return hover(symMarkdown(a, sym, '', hit?.ref && !hit.ref.type ? hit.ref.start : undefined));
     }
     if (region) return null;
     const next = a.src.slice(w.end, w.end + 2);
     if (LANGUAGE_TAGS[w.word] && /^(>|`|\s*\{)/.test(next)) return hover(languageTagDoc(w.word));
+    // `type` / `interface` declarations, `implements`, `satisfies`, `keyof` ... in types
+    const tk = TYPE_KEYWORD_DOCS[w.word];
+    if (tk && (w.word === 'implements' || w.word === 'satisfies' || a.annotations.some(([s, e]) => s <= w.start && w.start < e) ||
+      a.symbols.some((s) => (s.kind === 'type' || s.kind === 'interface') && s.declStart <= w.start && w.start < s.start))) return hover(`**${w.word}** — ${tk}`);
     const b = BUILTINS.get(w.word);
     if (b) return hover(builtinMarkdown(b));
     if (KEYWORD_DOCS[w.word]) return hover(`**${w.word}** — ${KEYWORD_DOCS[w.word]}`);
@@ -734,7 +829,8 @@ function toDocumentSymbol(a: Analysis, s: Sym): DocumentSymbol {
   children.sort((x, y) => x.range.start.line - y.range.start.line || x.range.start.character - y.range.start.character);
   let detail: string | undefined;
   try {
-    if (s.kind === 'function' || s.kind === 'method') detail = declLabel(a, s).replace(/^.*?\(/, '(');
+    if ((s.kind === 'function' || s.kind === 'method') && !s.memberOf) detail = declLabel(a, s).replace(/^.*?\(/, '(');
+    else if (s.kind === 'type' || s.kind === 'interface' || s.memberOf) detail = s.detail.replace(/^(export\s+)?(type|interface)\s+\w+/, '').replace(`${s.memberOf?.name ?? ''}.`, '').trim() || undefined;
     else if (s.kind === 'constant' || s.kind === 'variable' || s.kind === 'field') detail = show(inferFor(a).typeOfSym(s));
   } catch { detail = undefined; }
   return {
@@ -945,6 +1041,10 @@ connection.onCodeAction((params): CodeAction[] => {
       if (d.code === 'unused') {
         const symStart = (d.data as { symStart?: number } | undefined)?.symStart ?? dOff;
         for (const f of unusedFixes(a, symStart)) actions.push({ ...f, diag: d });
+      }
+      if (d.code === 'type-import') {
+        const f = typeImportFix(a, dOff);
+        if (f) actions.push({ ...f, diag: d });
       }
     }
     // names used but not declared: offer to import them from workspace modules that export them

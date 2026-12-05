@@ -28,8 +28,6 @@ const common = {
   // compiler internals that @krasl/krasl does not export
   alias: {
     'krasl-lexer': path.join(krasl, 'lexer.js'),
-    'krasl-builtins': path.join(krasl, 'builtins-list.js'),
-    'krasl-parser': path.join(krasl, 'parser.js'),
   },
   // the compiler is ESM; `import.meta.url` only feeds optional file-system helpers
   define: { 'import.meta.url': '__krasl_import_meta_url' },

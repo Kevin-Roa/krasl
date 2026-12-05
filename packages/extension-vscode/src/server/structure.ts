@@ -1,12 +1,11 @@
 // Semantic tokens, folding ranges, selection ranges and document links.
-import type { Analysis, Sym, SymKind } from './analyzer';
-import { positionAt, wordAt, regionAt } from './analyzer';
-import { BUILTINS } from './builtins';
-import { jsGlobal } from './jsglobals';
+import {
+  type Analysis, type Sym, type SymKind, positionAt, wordAt, regionAt, BUILTINS, jsGlobal, BUILTIN_TYPE_NAMES,
+} from '@krasl/krasl/types';
 
 // ------------------------------------------------------------------ semantic tokens
 
-export const TOKEN_TYPES = ['namespace', 'class', 'function', 'method', 'property', 'variable', 'parameter'] as const;
+export const TOKEN_TYPES = ['namespace', 'class', 'function', 'method', 'property', 'variable', 'parameter', 'type', 'interface', 'typeParameter'] as const;
 export const TOKEN_MODIFIERS = ['declaration', 'readonly', 'defaultLibrary', 'static', 'async', 'foreign'] as const;
 const T = Object.fromEntries(TOKEN_TYPES.map((t, k) => [t, k])) as Record<(typeof TOKEN_TYPES)[number], number>;
 const M = Object.fromEntries(TOKEN_MODIFIERS.map((m, k) => [m, 1 << k])) as Record<(typeof TOKEN_MODIFIERS)[number], number>;
@@ -19,6 +18,9 @@ function typeOfKind(kind: SymKind): number {
     case 'method': return T.method;
     case 'field': case 'property': return T.property;
     case 'parameter': return T.parameter;
+    case 'type': return T.type;
+    case 'interface': return T.interface;
+    case 'typeParam': return T.typeParameter;
     default: return T.variable;
   }
 }
@@ -49,6 +51,19 @@ export function semanticTokens(a: Analysis): number[] {
     if (g) {
       const isClass = !!g.t && (/Constructor$|\$Type$/.test(g.t) || /^[A-Z]/.test(r.name) && /^[A-Z]/.test(g.t));
       entries.push([r.start, r.end - r.start, g.f ? T.function : isClass ? T.class : T.variable, M.defaultLibrary]);
+    }
+  }
+  // builtin type names in annotations (`int`, `list`, `Partial`, ...)
+  const builtinTypes = new Set(BUILTIN_TYPE_NAMES);
+  const refStarts = new Set(a.refs.map((r) => r.start));
+  const anns = [...a.annotations].sort((x, y) => x[0] - y[0]);
+  let k = 0;
+  for (const t of a.tokens) {
+    while (k < anns.length && anns[k][1] <= t.s) k++;
+    if (k >= anns.length) break;
+    if (t.s < anns[k][0]) continue;
+    if ((t.t === 'id' || (t.t === 'kw' && t.v === 'nil')) && builtinTypes.has(String(t.v)) && !refStarts.has(t.s)) {
+      entries.push([t.s, t.e - t.s, T.type, M.defaultLibrary]);
     }
   }
   for (const m of a.members) {
