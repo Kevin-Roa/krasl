@@ -3,7 +3,7 @@
   "private": true,
   "displayName": "Krasl",
   "description": "Krasl language support: IntelliSense with type inference, references and rename, diagnostics, formatting, and highlighting, including embedded Python, R, Lua, JavaScript and TypeScript",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "krasl",
   "license": "MIT",
   "icon": "icon.png",
