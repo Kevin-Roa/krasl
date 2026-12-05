@@ -4,7 +4,7 @@ Krasl is a scripting language with its own syntax that lets you write **JavaScri
 
 ## Install
 
-Add Krasl to a project and run it with `npx`:
+Krasl is published on npm as [`@krasl/krasl`](https://www.npmjs.com/package/@krasl/krasl). Add it to a project and run it with `npx`:
 
 ```sh
 npm install -D @krasl/krasl
@@ -90,7 +90,7 @@ await run('print(py`sum(range(10))`)')
 
 ## Editor and AI agents
 
-- **VS Code:** install the Krasl extension (`krasl.krasl-vscode`) for highlighting of every embedded language, live diagnostics, completion, hover, go to definition and an outline. See [Editor support](editor.md).
+- **VS Code:** install the [Krasl extension](https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode) (`krasl.krasl-vscode`) for highlighting of every embedded language, live diagnostics, completion, hover, go to definition and an outline. See [Editor support](editor.md).
 - **AI agents:** `@krasl/mcp` lets Claude Code, Cursor and other MCP clients check, run and look up Krasl. See [AI agents](ai-agents.md).
 
 ## Configuration

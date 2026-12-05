@@ -1,14 +1,14 @@
 # Editor support
 
-The Krasl extension for VS Code (`krasl.krasl-vscode`, from the VS Code Marketplace and Open VSX) covers `.krasl` and `.kr` files, including the Python, R, Lua, JavaScript, TypeScript and JSX embedded in them. It has two parts: a TextMate grammar for highlighting and a language server for everything else.
+The Krasl extension for VS Code (`krasl.krasl-vscode`, from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode) and Open VSX) covers `.krasl` and `.kr` files, including the Python, R, Lua, JavaScript, TypeScript and JSX embedded in them. It has two parts: a TextMate grammar for highlighting and a language server for everything else.
 
-Install it from the Extensions view (search for "Krasl"), or from the command line:
+Install it from the [Marketplace page](https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode), from the Extensions view (search for "Krasl"), or from the command line:
 
 ```sh
 code --install-extension krasl.krasl-vscode
 ```
 
-Each release also attaches the `.vsix` file to its GitHub release, for offline installs (`code --install-extension krasl-vscode-<version>.vsix`).
+Each release also attaches the `.vsix` file to its [GitHub release](https://github.com/Kevin-Roa/krasl/releases), for offline installs (`code --install-extension krasl-vscode-<version>.vsix`).
 
 ## Language server
 

@@ -4,16 +4,16 @@ The `@krasl/plugin-*` packages compile `.krasl` files inside your build tool, so
 
 | bundler | package |
 |---|---|
-| Vite | `@krasl/plugin-vite` |
-| Rsbuild | `@krasl/plugin-rsbuild` |
-| Rspack | `@krasl/plugin-rspack` |
-| Webpack | `@krasl/plugin-webpack` |
-| Rollup | `@krasl/plugin-rollup` |
-| Rolldown | `@krasl/plugin-rolldown` |
-| esbuild | `@krasl/plugin-esbuild` |
-| Farm | `@krasl/plugin-farm` |
+| Vite | [`@krasl/plugin-vite`](https://www.npmjs.com/package/@krasl/plugin-vite) |
+| Rsbuild | [`@krasl/plugin-rsbuild`](https://www.npmjs.com/package/@krasl/plugin-rsbuild) |
+| Rspack | [`@krasl/plugin-rspack`](https://www.npmjs.com/package/@krasl/plugin-rspack) |
+| Webpack | [`@krasl/plugin-webpack`](https://www.npmjs.com/package/@krasl/plugin-webpack) |
+| Rollup | [`@krasl/plugin-rollup`](https://www.npmjs.com/package/@krasl/plugin-rollup) |
+| Rolldown | [`@krasl/plugin-rolldown`](https://www.npmjs.com/package/@krasl/plugin-rolldown) |
+| esbuild | [`@krasl/plugin-esbuild`](https://www.npmjs.com/package/@krasl/plugin-esbuild) |
+| Farm | [`@krasl/plugin-farm`](https://www.npmjs.com/package/@krasl/plugin-farm) |
 
-Install the plugin for your bundler together with the language package, which provides the compiler and runtimes:
+Install the plugin for your bundler together with the language package, [`@krasl/krasl`](https://www.npmjs.com/package/@krasl/krasl), which provides the compiler and runtimes:
 
 ```sh
 npm install -D @krasl/plugin-vite @krasl/krasl

@@ -2,7 +2,8 @@
 use js "react" {useState, useEffect, useMemo, useRef}
 use "../lib/markdown" {render_markdown}
 use "../lib/highlight" {useHighlighter}
-use "../components/Icons" {Menu}
+use "../components/Icons" {Menu, Pencil}
+use "../lib/links" {edit_url, ISSUES}
 use "../lib/docs_pages" {PAGES}
 fn Sidebar({current, open, onNavigate}: SidebarProps) -> Element {
   let groups: list[{name: str, pages: list[DocPage]}] = []
@@ -73,6 +74,10 @@ export fn Docs({route}: RouteProps) -> Element {
           <Menu />
         </button>
         <div dangerouslySetInnerHTML={{ __html: doc.html }} />
+        <div className="page-meta">
+          <a href={edit_url(page.slug)} target="_blank" rel="noreferrer"><Pencil /> Edit this page on GitHub</a>
+          <a href={ISSUES + "/new/choose"} target="_blank" rel="noreferrer">Report a problem with the docs</a>
+        </div>
         <div className="pager">
           {prev ? <a href={"#/docs/" + prev.slug}><small>Previous</small>{prev.title}</a> : <span />}
           {next ? <a className="next" href={"#/docs/" + next.slug}><small>Next</small>{next.title}</a> : <span />}

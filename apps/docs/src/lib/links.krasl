@@ -1,0 +1,17 @@
+# Where Krasl lives outside this site: the repository, the npm packages and the editor extension.
+use js "../../../../packages/krasl/package.json" {version}
+
+export let VERSION: str = version
+
+export let REPO: str = "https://github.com/Kevin-Roa/krasl"
+export let NPM: str = "https://www.npmjs.com/package/@krasl/krasl"
+export let MCP_NPM: str = "https://www.npmjs.com/package/@krasl/mcp"
+export let NPM_ORG: str = "https://www.npmjs.com/org/krasl"
+export let MARKETPLACE: str = "https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode"
+export let ISSUES: str = REPO + "/issues"
+export let RELEASES: str = REPO + "/releases"
+export let CHANGELOG: str = REPO + "/blob/main/packages/krasl/CHANGELOG.md"
+export let LICENSE: str = REPO + "/blob/main/LICENSE"
+
+# the markdown file a docs page is rendered from, opened in GitHub's editor
+export fn edit_url(slug: str) -> str => "{REPO}/edit/main/apps/docs/content/{slug}.md"

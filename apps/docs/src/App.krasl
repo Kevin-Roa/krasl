@@ -1,7 +1,8 @@
 # The site shell: header, theme, search, routing.
 use js "react" {useState, useEffect, useCallback}
 use "./lib/router" {useRoute}
-use "./components/Icons" {Sun, Moon}
+use "./components/Icons" {Sun, Moon, GitHub, Npm}
+use "./lib/links" {REPO, NPM, VERSION}
 use "./components/Search" {SearchButton, SearchDialog, useSearchShortcut}
 use "./pages/Home" {Home}
 use "./pages/Docs" {Docs}
@@ -49,10 +50,12 @@ fn Header({page, theme, onToggle, onSearch}: HeaderProps) -> Element {
   let links = NAV.map((n) => jsx`<a key={n.id} href={"#/" + n.id} className={page === n.id ? "active" : ""}>{n.label}</a>`)
   jsx {
     <header className="header">
-      <a className="brand" href="#/"><img src="./icon.svg" alt="" /><span className="word">Krasl</span> <small>v0.1</small></a>
+      <a className="brand" href="#/"><img src="./icon.svg" alt="" /><span className="word">Krasl</span> <small>v{VERSION}</small></a>
       <nav className="nav" aria-label="Main">{links}</nav>
       <div className="header-spacer" />
       <SearchButton onOpen={onSearch} />
+      <a className="icon-btn" href={REPO} target="_blank" rel="noreferrer" aria-label="Krasl on GitHub" title="GitHub"><GitHub /></a>
+      <a className="icon-btn" href={NPM} target="_blank" rel="noreferrer" aria-label="@krasl/krasl on npm" title="npm"><Npm /></a>
       <button className="icon-btn" onClick={onToggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
         {theme === "dark" ? <Sun /> : <Moon />}
       </button>
