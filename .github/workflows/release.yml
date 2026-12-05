@@ -71,6 +71,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write        # upload the .vsix to the GitHub release
+      id-token: write        # OIDC token for VS Code Marketplace trusted publishing
     steps:
       - uses: actions/checkout@v5
         with:
@@ -96,12 +97,10 @@ jobs:
           echo "vsix=$VSIX" >> "$GITHUB_OUTPUT"
           echo "tag=@krasl/extension-vscode@$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Trusted publishing: vsce exchanges the job's GitHub OIDC token for a Marketplace
+      # credential, so no personal access token is stored as a secret.
       - name: Publish to the VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: |
-          if [ -z "$VSCE_PAT" ]; then echo "::warning::VSCE_PAT is not set; skipping the VS Code Marketplace"; exit 0; fi
-          npx --no-install vsce publish --packagePath "${{ steps.package.outputs.vsix }}"
+        run: npx --no-install vsce publish --oidc --packagePath "${{ steps.package.outputs.vsix }}"
 
       - name: Publish to Open VSX
         env:

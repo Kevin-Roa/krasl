@@ -125,6 +125,6 @@ Releases are automated with [Changesets](https://github.com/changesets/changeset
 2. A maintainer merges the Version Packages PR. The workflow then runs `npm run release` (`npm run build && changeset publish`), which:
    - publishes every package with a new version to npm with [provenance](https://docs.npmjs.com/generating-provenance-statements),
    - creates git tags (`@krasl/krasl@x.y.z`, ...) and GitHub releases.
-3. If `@krasl/extension-vscode` got a new version, the workflow packages the `.vsix`, publishes it to the VS Code Marketplace (`VSCE_PAT`) and Open VSX (`OVSX_PAT`), and attaches it to the extension's GitHub release. If a token is missing, that step is skipped with a warning.
+3. If `@krasl/extension-vscode` got a new version, the workflow packages the `.vsix`, publishes it to the VS Code Marketplace (trusted publishing over GitHub OIDC, no token) and Open VSX (`OVSX_PAT`), and attaches it to the extension's GitHub release. If `OVSX_PAT` is missing, the Open VSX step is skipped with a warning.
 
-Repository secrets: `NPM_TOKEN` (an npm automation token with publish rights to `@krasl`), `VSCE_PAT`, `OVSX_PAT`. The docs site is deployed to GitHub Pages by `.github/workflows/docs.yml` on every push to `main` that touches it.
+Repository secrets: `NPM_TOKEN` (an npm automation token with publish rights to `@krasl`), `OVSX_PAT`. The docs site is deployed to GitHub Pages by `.github/workflows/docs.yml` on every push to `main` that touches it.
