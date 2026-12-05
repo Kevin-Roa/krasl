@@ -1,5 +1,11 @@
 # @krasl/krasl
 
+## 0.2.1
+
+### Patch Changes
+
+- [`168df25`](https://github.com/Kevin-Roa/krasl/commit/168df25f76c7c35f6a913cb1014598d1c9c6fd1f) Thanks [@Kevin-Roa](https://github.com/Kevin-Roa)! - Fix `--config` / `--no-config` (and `configure()`) being ignored when running `.krasl` files on Node.js versions without `module.registerHooks` (Node 20 and Node 22 before 22.15). The module hooks run on a separate thread there, and now receive the active config instead of discovering their own.
+
 ## 0.2.0
 
 ### Minor Changes

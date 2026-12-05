@@ -1,6 +1,6 @@
 {
   "name": "@krasl/krasl",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Krasl: a polyglot scripting language that fuses JavaScript, TypeScript, Python, R and Lua",
   "type": "module",
   "bin": {
