@@ -1,6 +1,6 @@
 # Krasl for VS Code
 
-Language support for [Krasl](https://github.com/krasl/krasl), the polyglot scripting language. It covers `.krasl` and `.kr` files, including the Python, R, Lua, JavaScript, TypeScript and JSX embedded in them.
+Language support for [Krasl](https://github.com/Kevin-Roa/krasl), the polyglot scripting language. It covers `.krasl` and `.kr` files, including the Python, R, Lua, JavaScript, TypeScript and JSX embedded in them.
 
 ## Features
 

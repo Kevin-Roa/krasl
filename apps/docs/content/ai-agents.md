@@ -51,4 +51,4 @@ VS Code uses `.vscode/mcp.json` with a `"servers"` key and `"type": "stdio"`. On
 claude mcp add krasl -e KRASL_MCP_ALLOW_RUN=0 -- npx -y @krasl/mcp   # docs and checks only
 ```
 
-`krasl_check` and `krasl_compile` never execute code. The [Security model](security.md#ai-agents-kraslmcp) page covers the threat model, and the [`@krasl/mcp` README](https://github.com/krasl/krasl/blob/main/packages/mcp/README.md) lists every flag and environment variable.
+`krasl_check` and `krasl_compile` never execute code. The [Security model](security.md#ai-agents-kraslmcp) page covers the threat model, and the [`@krasl/mcp` README](https://github.com/Kevin-Roa/krasl/blob/main/packages/mcp/README.md) lists every flag and environment variable.

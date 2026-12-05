@@ -16,7 +16,7 @@ Krasl is pre-1.0. Security fixes go into the **latest minor release** of each pa
 
 **Please don't open a public issue, discussion or pull request for a security problem.**
 
-Report it privately through GitHub Security Advisories: go to **[Security → Report a vulnerability](https://github.com/krasl/krasl/security/advisories/new)** in this repository. Please include:
+Report it privately through GitHub Security Advisories: go to **[Security → Report a vulnerability](https://github.com/Kevin-Roa/krasl/security/advisories/new)** in this repository. Please include:
 
 - the affected package(s) and version(s), OS and Node/Python/R versions;
 - a description of the issue and its impact (what an attacker can do, and from where);
@@ -67,4 +67,4 @@ Krasl **is** responsible for not giving extra power to anyone other than the use
 
 ## Security advisories
 
-Fixed vulnerabilities are published as [GitHub Security Advisories](https://github.com/krasl/krasl/security/advisories) and noted in the affected package's `CHANGELOG.md`.
+Fixed vulnerabilities are published as [GitHub Security Advisories](https://github.com/Kevin-Roa/krasl/security/advisories) and noted in the affected package's `CHANGELOG.md`.

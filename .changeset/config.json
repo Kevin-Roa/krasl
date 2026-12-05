@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
-  "changelog": ["@changesets/changelog-github", { "repo": "krasl/krasl" }],
+  "changelog": ["@changesets/changelog-github", { "repo": "Kevin-Roa/krasl" }],
   "commit": false,
   "access": "public",
   "baseBranch": "main",

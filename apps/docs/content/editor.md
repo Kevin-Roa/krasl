@@ -113,4 +113,4 @@ If the server gets stuck, run **Krasl: Restart Language Server** from the comman
 
 The language server is bundled inside the extension and isn't published as a separate package yet. Editors that read TextMate grammars can use `krasl.tmLanguage.json` for highlighting. For checking from any editor or script, `krasl check file.krasl` prints errors with line and column.
 
-To work on the extension itself, see the [extension README](https://github.com/krasl/krasl/blob/main/packages/extension-vscode/README.md).
+To work on the extension itself, see the [extension README](https://github.com/Kevin-Roa/krasl/blob/main/packages/extension-vscode/README.md).

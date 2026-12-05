@@ -108,12 +108,12 @@ export default defineConfig({ languages: { r: false, python: { packages: ['numpy
 
 ## Documentation
 
-- [Getting started](https://github.com/krasl/krasl/blob/main/apps/docs/content/getting-started.md)
-- [Language reference](https://github.com/krasl/krasl/blob/main/apps/docs/content/language.md)
-- [Polyglot interop](https://github.com/krasl/krasl/blob/main/apps/docs/content/interop.md)
-- [Bundlers & browsers](https://github.com/krasl/krasl/blob/main/apps/docs/content/bundlers.md)
-- [Configuration](https://github.com/krasl/krasl/blob/main/apps/docs/content/configuration.md)
-- [Security model](https://github.com/krasl/krasl/blob/main/apps/docs/content/security.md): Krasl programs run with your full permissions, like Node, Python or R scripts. Only run code you trust.
+- [Getting started](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/getting-started.md)
+- [Language reference](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/language.md)
+- [Polyglot interop](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/interop.md)
+- [Bundlers & browsers](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/bundlers.md)
+- [Configuration](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/configuration.md)
+- [Security model](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/security.md): Krasl programs run with your full permissions, like Node, Python or R scripts. Only run code you trust.
 
 ## License
 

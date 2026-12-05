@@ -60,7 +60,7 @@ Both handle nested callbacks re-entrantly, and host processes start lazily the f
 
 ## Measured performance
 
-Measured on Windows 11 with Node 26, CPython 3.14 and R 4.6 using [`packages/krasl/bench/interop.krasl`](https://github.com/krasl/krasl/blob/main/packages/krasl/bench/interop.krasl), a tight loop calling an `x + 1` function defined in each language:
+Measured on Windows 11 with Node 26, CPython 3.14 and R 4.6 using [`packages/krasl/bench/interop.krasl`](https://github.com/Kevin-Roa/krasl/blob/main/packages/krasl/bench/interop.krasl), a tight loop calling an `x + 1` function defined in each language:
 
 | call into | per call |
 |---|---|

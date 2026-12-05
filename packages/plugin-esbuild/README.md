@@ -1,6 +1,6 @@
 # @krasl/plugin-esbuild
 
-Import [Krasl](https://github.com/krasl/krasl) files (`.krasl`) in **esbuild**.
+Import [Krasl](https://github.com/Kevin-Roa/krasl) files (`.krasl`) in **esbuild**.
 
 ```sh
 npm install -D @krasl/plugin-esbuild @krasl/krasl
@@ -22,6 +22,6 @@ await build({
 
 Without `splitting: true` and `format: 'esm'`, esbuild inlines every language backend into one file (about 200 KB).
 
-Options, targets and the full guide: [Bundlers](https://github.com/krasl/krasl/blob/main/apps/docs/content/bundlers.md).
+Options, targets and the full guide: [Bundlers](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/bundlers.md).
 
 For TypeScript, add `"types": ["@krasl/krasl/client"]` to `tsconfig.json` so `.krasl` imports type-check.

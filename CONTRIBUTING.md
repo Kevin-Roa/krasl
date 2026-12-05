@@ -31,7 +31,7 @@ Python and R are optional. Tests that need a missing toolchain are skipped, not 
 ## Setup
 
 ```sh
-git clone https://github.com/krasl/krasl.git
+git clone https://github.com/Kevin-Roa/krasl.git
 cd krasl
 npm install        # installs and links every workspace
 npm run build      # builds all packages (plugins need this before they can be used)

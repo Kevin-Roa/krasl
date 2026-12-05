@@ -1,7 +1,7 @@
 # TODO
 
 ## Release setup
-- [ ] Add a git remote and push (`git remote add origin <url> && git push -u origin main`). The workflows and changesets config assume `krasl/krasl` on GitHub.
+- [x] Git remote: `Kevin-Roa/krasl` on GitHub (workflows, changesets and package metadata point at it).
 - [ ] Add repository secrets for `.github/workflows/release.yml`:
   - [ ] `NPM_TOKEN`: npm automation token with publish access to the `@krasl` scope
   - [ ] `OVSX_PAT`: Open VSX token

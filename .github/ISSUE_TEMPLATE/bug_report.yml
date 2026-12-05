@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! **Please don't report security vulnerabilities here.** Use [a private security advisory](https://github.com/krasl/krasl/security/advisories/new) instead (see SECURITY.md).
+        Thanks for reporting a bug! **Please don't report security vulnerabilities here.** Use [a private security advisory](https://github.com/Kevin-Roa/krasl/security/advisories/new) instead (see SECURITY.md).
   - type: dropdown
     id: package
     attributes:

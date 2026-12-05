@@ -1,6 +1,6 @@
 # @krasl/mcp
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for [Krasl](https://github.com/krasl/krasl), the polyglot scripting language that mixes Krasl, Python, R, Lua, JavaScript, TypeScript and JSX in one file.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for [Krasl](https://github.com/Kevin-Roa/krasl), the polyglot scripting language that mixes Krasl, Python, R, Lua, JavaScript, TypeScript and JSX in one file.
 
 It lets AI agents (Claude Code, Claude Desktop, Cursor, VS Code, and any other MCP client) **check, compile and run Krasl programs**, look up the **language docs**, and read the **example programs**.
 

@@ -116,4 +116,4 @@ The [Krasl MCP server](ai-agents.md)'s `krasl_run` tool executes arbitrary code 
 
 ## Reporting a vulnerability
 
-Please report security problems **privately** through [GitHub Security Advisories](https://github.com/krasl/krasl/security/advisories/new). Don't open a public issue. See [`SECURITY.md`](https://github.com/krasl/krasl/blob/main/SECURITY.md) for supported versions, what's in scope and the disclosure timeline.
+Please report security problems **privately** through [GitHub Security Advisories](https://github.com/Kevin-Roa/krasl/security/advisories/new). Don't open a public issue. See [`SECURITY.md`](https://github.com/Kevin-Roa/krasl/blob/main/SECURITY.md) for supported versions, what's in scope and the disclosure timeline.

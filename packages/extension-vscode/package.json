@@ -9,7 +9,7 @@
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/krasl/krasl.git",
+    "url": "git+https://github.com/Kevin-Roa/krasl.git",
     "directory": "packages/extension-vscode"
   },
   "engines": {
