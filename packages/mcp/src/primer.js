@@ -31,6 +31,18 @@ keys, values, items, join, split, str, int, float, num, bool, list, dict, set, t
 json.stringify, readfile, writefile, args, env, exit, round, sqrt, floor, ceil, random, randint, choice,
 now, time, await sleep(s), format, assert. Every JS global (Math, JSON, Map, fetch, console) also works.
 
+## Types (optional, checked by krasl_check, erased at runtime)
+\`\`\`krasl
+let n: int = 5                       # int float num str bool nil any unknown never; T? = T | nil
+fn first[T](xs: list[T]) -> T? => xs[0]          # generics use brackets: list[int], dict[str, int], Box[T]
+type Shape = {kind: "circle", r: num} | {kind: "square", side: num}
+interface Named { name: str, nick?: str }        # also: class Dog implements Named { }
+fn area(s: Shape) -> num { if s.kind == "circle" { s.r * s.r } else { s.side ** 2 } }   # narrowing
+let cfg = {port: 80} satisfies {port: int}; let x = value as str; let y = maybe!
+use "./shapes" { type Point, area }             # types are imported with \`type\`
+\`\`\`
+Unannotated code is inferred; anything dynamic (foreign values, JSON) is \`any\`, so only certain mistakes are reported.
+
 ## Embedding other languages (tags: py, r, lua, js, ts, jsx, tsx)
 \`\`\`krasl
 use py numpy as np                  # module: Python/R/Lua package or file, npm package (use js "lodash" as _)

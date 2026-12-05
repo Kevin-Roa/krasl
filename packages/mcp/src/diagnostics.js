@@ -1,6 +1,10 @@
 // In-process parsing and compilation. These are pure transformations (no user
 // code runs), so they are safe to do inside the server process.
+import { existsSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { compile, parse } from '@krasl/krasl/compiler';
+import { checkSource as checkTypes } from '@krasl/krasl/types';
+import { checkFile as checkTypesOnDisk } from '@krasl/krasl/types/node';
 
 /**
  * @typedef {object} Diagnostic
@@ -11,6 +15,7 @@ import { compile, parse } from '@krasl/krasl/compiler';
  * @property {number | null} column 1-based column, when known.
  * @property {string} [frame] The offending source line with a caret under the column.
  * @property {string} [hint] Suggested fix for common mistakes.
+ * @property {string} [code] Kind of type error (`type-mismatch`, `arg-type`, `unknown-member`, ...).
  */
 
 /**
@@ -80,19 +85,34 @@ export function toDiagnostic(e, file) {
 }
 
 /**
- * Parse and compile Krasl source, reporting problems as diagnostics.
+ * @typedef {object} CheckOptions
+ * @property {'off' | 'basic' | 'strict'} [typeCheck] Type checking after a successful compile. Default: `basic`.
+ */
+
+/**
+ * Parse, compile and type-check Krasl source, reporting problems as diagnostics. Type errors make
+ * the result not ok; type warnings (such as an unknown type name) do not.
  * @param {string} source
  * @param {string} [file]
+ * @param {CheckOptions} [options]
  * @returns {CheckResult}
  */
-export function checkSource(source, file = 'main.krasl') {
+export function checkSource(source, file = 'main.krasl', options = {}) {
   try {
     parse(source, file);
     compile(source, { file });
-    return { ok: true, diagnostics: [] };
   } catch (e) {
     return { ok: false, diagnostics: [toDiagnostic(e, file)] };
   }
+  const mode = options.typeCheck ?? 'basic';
+  if (mode === 'off') return { ok: true, diagnostics: [] };
+  // a real file: its `use "./x"` imports are read from disk, so their types are checked too
+  const found = isAbsolute(file) && existsSync(file) ? checkTypesOnDisk(file, { mode, source }) : checkTypes(source, { file, mode });
+  /** @type {Diagnostic[]} */
+  const diagnostics = found
+    .filter((d) => d.severity === 'error' || d.severity === 'warning')
+    .map((d) => ({ severity: /** @type {'error' | 'warning'} */ (d.severity), message: d.message, file, line: d.line, column: d.column, code: d.code }));
+  return { ok: !diagnostics.some((d) => d.severity === 'error'), diagnostics };
 }
 
 /**
