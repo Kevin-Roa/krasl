@@ -1,0 +1,49 @@
+{
+  "name": "@krasl/plugin-vite",
+  "version": "0.1.0",
+  "description": "Import Krasl (.krasl) modules in Vite",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node ../../packages-internal/unplugin/scripts/build-plugin.js vite"
+  },
+  "keywords": [
+    "krasl",
+    "vite-plugin",
+    "unplugin"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krasl/krasl.git",
+    "directory": "packages/plugin-vite"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "unplugin": "^3.0.0"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.1.0",
+    "vite": "*"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@krasl/unplugin": "0.1.0"
+  }
+}

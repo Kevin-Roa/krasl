@@ -46,7 +46,8 @@ let top = xs |> sorted |> reversed |> .slice(0, 3)            # Krasl's own pipe
 ## Install
 
 ```sh
-npm install -g krasl        # or: npx krasl, or clone this repo and `npm link`
+npm install -D @krasl/krasl     # then: npx krasl app.krasl
+npm install -g @krasl/krasl     # or install the `krasl` command globally
 ```
 
 Requirements: Node.js 20 or newer. Python 3 and R are optional, and you only need them if your programs use them. Krasl finds `python`/`python3` and `Rscript` automatically, or you can set `KRASL_PYTHON` and `KRASL_RSCRIPT`. The R host needs the `jsonlite` package and installs it on first use if it's missing. Lua needs nothing because it's built in.
@@ -59,25 +60,32 @@ krasl                           # polyglot REPL
 krasl eval 'print(py`2 ** 100`)'
 krasl compile app.krasl -o app.mjs [--browser]   # emit a JavaScript ES module
 krasl check app.krasl           # syntax check
+krasl config                    # show the active krasl.config.* settings
 ```
 
 From JavaScript/TypeScript:
 
 ```js
-import 'krasl/register';                    // lets you import .krasl files directly
+import '@krasl/krasl/register';             // lets you import .krasl files directly
 import { greet } from './greet.krasl';
 
-import { run, runFile, compile } from 'krasl';
+import { run, runFile, compile } from '@krasl/krasl';
 await run('print("hello from", py`__import__("sys").version`)');
 ```
 
-In a bundler, add [`unplugin-krasl`](packages/unplugin-krasl) and import `.krasl` files directly. It works with Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm:
+In a bundler, add the plugin for your bundler and import `.krasl` files directly. There are plugins for Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm (`@krasl/plugin-vite`, `@krasl/plugin-webpack`, ...):
+
+```sh
+npm install -D @krasl/plugin-vite @krasl/krasl
+```
 
 ```js
 // vite.config.js
-import krasl from 'unplugin-krasl/vite'
+import krasl from '@krasl/plugin-vite'
 export default { plugins: [krasl()] }
 ```
+
+A browser bundle only downloads the languages a page uses: the runtime core is about 27 KB minified (10 KB gzipped), and the Python, R and Lua glue are lazy chunks, fetched with their WebAssembly engines on first use. Per-language settings (turn a language off, self-host Pyodide, preload an engine) go in a [`krasl.config.js`](apps/docs/content/configuration.md).
 
 React components can be written in Krasl, with markup in `jsx { }` blocks:
 
@@ -89,26 +97,37 @@ export fn Counter() {
 }
 ```
 
-In the browser (build with `npm run build`, try `npm run serve` → `/examples/browser/`):
+In a plain web page, with no build step:
 
 ```html
-<script type="module" src="dist/krasl.browser.js"></script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@krasl/krasl/dist/krasl.browser.min.js"></script>
 <script type="text/krasl">
   use py numpy as np
   print(np.linspace(0, 1, num=5))
 </script>
 ```
 
+`krasl.browser.min.js` (122 KB, 39 KB gzipped) loads the TypeScript transform and each language's glue from `dist/chunks/` when needed, so serve the whole `dist/` folder, or copy the single-file `krasl.browser.standalone.min.js`. In this repository, `npm run build` and then `npm run serve -w @krasl/krasl` serve the example at `/examples/browser/`.
+
+## Editor and AI agents
+
+- **VS Code:** the Krasl extension (`krasl.krasl-vscode`) highlights every embedded language and has a language server with diagnostics, completion, hover, go to definition, outline and signature help. See [Editor support](apps/docs/content/editor.md).
+- **AI agents:** [`@krasl/mcp`](packages/mcp) is an MCP server that lets agents check, compile and run Krasl and search the docs: `claude mcp add krasl -- npx -y @krasl/mcp`. See [AI agents](apps/docs/content/ai-agents.md).
+
 ## Documentation
 
-The documentation site lives in [`site/`](site). It's a React app written entirely in Krasl and built with Vite and `unplugin-krasl`, and it has a live playground. Run it with `npm run site:dev`, or build it with `npm run site:build`.
+The documentation site lives in [`apps/docs`](apps/docs). It's a React app written entirely in Krasl and built with Vite and `@krasl/plugin-vite`, and it has a live playground. Run it with `npm run docs:dev`, or build it with `npm run docs:build`. The pages are Markdown files in [`apps/docs/content`](apps/docs/content):
 
-- [Getting started](docs/getting-started.md): install, a first program, the CLI.
-- [Language reference](docs/language.md): syntax, types, control flow, classes, patterns, modules and the standard library.
-- [Polyglot interop](docs/interop.md): the embedding forms, how values cross, scoping rules, errors, and per-language notes.
-- [React & JSX](docs/react.md): components written in Krasl, server rendering.
-- [Bundlers & browsers](docs/bundlers.md): `unplugin-krasl` for every major bundler, and plain `<script>` tags.
-- [Architecture & performance](docs/architecture.md): compiler, runtime, the bridges, benchmarks, and browser internals.
+- [Getting started](apps/docs/content/getting-started.md): install, a first program, the CLI.
+- [Language reference](apps/docs/content/language.md): syntax, types, control flow, classes, patterns, modules and the standard library.
+- [Polyglot interop](apps/docs/content/interop.md): the embedding forms, how values cross, scoping rules, errors, and per-language notes.
+- [React & JSX](apps/docs/content/react.md): components written in Krasl, server rendering.
+- [Bundlers & browsers](apps/docs/content/bundlers.md): the `@krasl/plugin-*` packages, bundle sizes, and plain `<script>` tags.
+- [Configuration](apps/docs/content/configuration.md): `krasl.config.js`, per-language options, browser loading, environment variables.
+- [Editor support](apps/docs/content/editor.md): the VS Code extension and its language server.
+- [AI agents (MCP)](apps/docs/content/ai-agents.md): the `@krasl/mcp` server.
+- [Architecture & performance](apps/docs/content/architecture.md): compiler, runtime, the bridges, benchmarks, and browser internals.
+- [Security model](apps/docs/content/security.md): what Krasl does and doesn't protect against.
 
 ## Examples
 
@@ -126,20 +145,39 @@ The documentation site lives in [`site/`](site). It's a React app written entire
 
 ## Project layout
 
+An npm-workspaces monorepo. Published packages live under the `@krasl` scope.
+
+| path | package | published | what it is |
+|---|---|---|---|
+| [`packages/krasl`](packages/krasl) | `@krasl/krasl` | npm | the language: compiler, Node and browser runtimes, Python/R hosts, the `krasl` CLI |
+| [`packages/plugin-vite`](packages/plugin-vite), [`-rollup`](packages/plugin-rollup), [`-rolldown`](packages/plugin-rolldown), [`-webpack`](packages/plugin-webpack), [`-rspack`](packages/plugin-rspack), [`-rsbuild`](packages/plugin-rsbuild), [`-esbuild`](packages/plugin-esbuild), [`-farm`](packages/plugin-farm) | `@krasl/plugin-*` | npm | one bundler plugin per bundler |
+| [`packages/mcp`](packages/mcp) | `@krasl/mcp` | npm | Model Context Protocol server for AI agents |
+| [`packages/extension-vscode`](packages/extension-vscode) | `@krasl/extension-vscode` | VS Code Marketplace and Open VSX as `krasl.krasl-vscode` | grammar and language server |
+| [`packages-internal/unplugin`](packages-internal/unplugin) | `@krasl/unplugin` | no, inlined into each plugin | the shared plugin implementation |
+| [`apps/docs`](apps/docs) | `@krasl/docs` | no | the documentation site and playground, written in Krasl |
+| [`examples`](examples) | | | example programs, all run by the tests |
+
+Inside `packages/krasl`:
+
 ```
-bin/krasl.js              CLI (run / repl / compile / check / eval)
+bin/krasl.js              CLI (run / repl / compile / check / eval / config)
 src/compiler/             lexer, parser, code generator, foreign-code scanners
+src/config/               krasl.config.* discovery and normalization
 src/runtime/core.js       builtins, operators, formatting, module contexts
 src/runtime/remote.js     generic bridge: proxies, marshalling, GC across languages
 src/runtime/node/         synchronous transports (pipes / worker relay)
 src/runtime/lua.js        in-process Lua 5.4 (WebAssembly)
-src/runtime/browser.js    Pyodide / webR / wasmoon backends
+src/runtime/browser.js    browser runtime core; backends in src/runtime/browser/ load lazily
 src/hosts/                Python and R host programs serving the bridge protocol
-packages/unplugin-krasl/  bundler plugin (Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild, Farm)
-site/                     the documentation site, written in Krasl (React + Vite)
-test/                     unit, fixture, example and bundler tests (npm test)
+test/                     unit, fixture and example tests
 ```
+
+Root scripts: `npm run build` builds every package, `npm test` builds and runs every workspace's tests, `npm run docs:dev` / `docs:build` run the site, and `npm run changeset` records a release note.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests and the release process. Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)

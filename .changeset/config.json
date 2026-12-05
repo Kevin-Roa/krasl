@@ -1,0 +1,26 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@4.1.0/schema.json",
+  "changelog": ["@changesets/changelog-github", { "repo": "krasl/krasl" }],
+  "commit": false,
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "fixed": [
+    [
+      "@krasl/plugin-vite",
+      "@krasl/plugin-rollup",
+      "@krasl/plugin-rolldown",
+      "@krasl/plugin-webpack",
+      "@krasl/plugin-rspack",
+      "@krasl/plugin-rsbuild",
+      "@krasl/plugin-esbuild",
+      "@krasl/plugin-farm"
+    ]
+  ],
+  "linked": [],
+  "ignore": ["@krasl/docs"],
+  "privatePackages": { "version": true, "tag": true },
+  "___experimentalUnsafeOptions_WILL_CHANGE_IN_PATCH": {
+    "onlyUpdatePeerDependentsWhenOutOfRange": true
+  }
+}

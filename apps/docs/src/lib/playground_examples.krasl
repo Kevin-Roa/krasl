@@ -1,0 +1,147 @@
+# Programs offered in the playground's example menu. All of them run entirely in the browser.
+export let EXAMPLES = [
+  {name: "Hello, every language", code: '''
+# Every language in one file. The first Python or R run downloads its runtime (a few MB).
+use js "react-dom/server" {renderToStaticMarkup}
+
+let name = "playground"
+print("Krasl says hi to the {name}")
+
+js>  console.log(`JavaScript says hi to the ${name}`)
+ts>  const who: string = name.toUpperCase(); console.log(`TypeScript says hi to the ${who}`)
+lua> print(_VERSION .. " says hi from WebAssembly")
+print(renderToStaticMarkup(jsx`<p>JSX says hi to the <b>{name}</b></p>`))
+
+py> import sys
+print("Python", py`sys.version.split()[0]`, "says hi via Pyodide")
+print("R", r`paste(R.version$major, R.version$minor, sep = ".")`, "says hi via webR")
+
+let squares = [x * x for x in 1..=5]
+print("squares:", squares, "sum from Python:", py`sum(squares)`, "mean from R:", r`mean(squares)`)
+'''},
+  {name: "NumPy statistics", code: '''
+use py numpy as np
+
+let readings = [12.1, 11.8, 12.6, 13.4, 12.9, 14.2, 13.8, 15.1]
+let arr = np.array(readings)
+print("mean  ", np.mean(arr))
+print("std   ", np.std(arr))
+
+py {
+  import numpy as np
+  slope, intercept = np.polyfit(np.arange(len(readings)), readings, 1)
+}
+print("trend {slope:+.3f} per step, starting at {intercept:.2f}")
+
+# arithmetic on NumPy arrays runs in NumPy
+let scaled = arr * 10
+print("scaled", scaled)
+'''},
+  {name: "R in the browser", code: '''
+let heights = [1.62, 1.75, 1.80, 1.68, 1.91, 1.73, 1.66, 1.84]
+
+r {
+  t <- t.test(heights, mu = 1.70)
+  p <- t$p.value
+  ci <- t$conf.int
+}
+print("mean height {sum(heights) / len(heights):.3f} m")
+print("p-value vs 1.70 m: {p:.4f}")
+print("95% CI:", ci)
+
+fn quantiles(xs) r { quantile(xs, c(0.25, 0.5, 0.75)) }
+print("quartiles:", quantiles(heights))
+'''},
+  {name: "Lua game of life", code: '''
+lua {
+  local w, h = 24, 10
+  local g = {}
+  for y = 1, h do g[y] = {} for x = 1, w do g[y][x] = 0 end end
+  for _, p in ipairs({{2,1},{3,2},{1,3},{2,3},{3,3}}) do g[p[2]][p[1]] = 1 end
+
+  function step()
+    local n = {}
+    for y = 1, h do
+      n[y] = {}
+      for x = 1, w do
+        local c = 0
+        for dy = -1, 1 do for dx = -1, 1 do
+          if dx ~= 0 or dy ~= 0 then c = c + g[(y + dy - 1) % h + 1][(x + dx - 1) % w + 1] end
+        end end
+        n[y][x] = (c == 3 or (c == 2 and g[y][x] == 1)) and 1 or 0
+      end
+    end
+    g = n
+    return g
+  end
+}
+
+for gen in 0..4 {
+  let board = step()
+  print("generation {gen}")
+  for row in board { print("".join(row.map(c => c == 1 ? "█" : "·"))) }
+}
+'''},
+  {name: "Functions across languages", code: '''
+# Functions are first-class across every boundary.
+py> def py_square(x): return x * x
+lua> function lua_inc(x) return x + 1 end
+fn krasl_half(x) => x / 2
+
+# hand a Krasl function to Python, a Python function to Lua...
+let a = py> list(map(krasl_half, [2, 4, 6]))
+let b = lua> py_square(9)
+print(a, b)
+
+# ...and compose them freely
+fn pipeline(x) => x |> py_square |> lua_inc |> krasl_half
+print([pipeline(x) for x in 1..=5])
+'''},
+  {name: "Pattern matching", code: '''
+fn describe(v) {
+  match v {
+    nil                => "nothing"
+    0                  => "zero"
+    n: int if n < 0    => "negative {n}"
+    1..=9              => "a digit"
+    s: str             => "the string '{s}'"
+    []                 => "an empty list"
+    [x]                => "a list with just {x}"
+    [x, ...rest]       => "a list starting with {x} (+{len(rest)} more)"
+    {name, age}        => "{name}, aged {age}"
+    _                  => "something else"
+  }
+}
+
+for v in [nil, 0, -3, 7, "hi", [], [1], [1, 2, 3], {name: "Ada", age: 36}, 42.5] {
+  print(repr(v).ljust(28), "→", describe(v))
+}
+'''},
+  {name: "npm packages + TypeScript", code: '''
+# npm packages load from esm.sh in the browser
+use js "lodash-es" {chunk, shuffle, sortBy}
+
+ts {
+  interface Point { x: number; y: number }
+  function dist(a: Point, b: Point): number {
+    return Math.hypot(a.x - b.x, a.y - b.y)
+  }
+}
+
+let pts = [{x: 0, y: 0}, {x: 3, y: 4}, {x: 6, y: 8}, {x: 1, y: 1}]
+print(chunk([1, 2, 3, 4, 5, 6, 7], 3))
+print(sortBy(pts, p => dist(p, {x: 0, y: 0})).map(p => "({p.x}, {p.y})"))
+'''},
+  {name: "JSX to HTML", code: '''
+# JSX compiles inline; render it to a string with react-dom/server
+use js "react-dom/server" {renderToStaticMarkup}
+
+fn Badge({lang, color}) jsx {
+  return <span style={{ color }}>{lang}</span>
+}
+
+let langs = [["Python", "#3572a5"], ["R", "#2766c4"], ["Lua", "#5b5bd6"]]
+let html = renderToStaticMarkup(jsx { <p>{langs.map(([l, c]) => <Badge key={l} lang={l} color={c} />)}</p> })
+print(html)
+'''},
+]

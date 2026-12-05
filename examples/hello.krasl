@@ -1,4 +1,8 @@
-# Hello, Krasl! Run with:  krasl examples/hello.krasl
+# Hello, Krasl! Every embeddable language says hi in one line: Python, Lua, R, JavaScript, TypeScript and JSX.
+#
+#   krasl examples/hello.krasl
+use js "react-dom/server" {renderToStaticMarkup}
+
 let name = "world"
 print("Hello, {name}!")
 
@@ -7,3 +11,7 @@ py>  print(f"Python says hi to {name}")
 lua> print("Lua says hi to " .. name)
 r>   cat("R says hi to", name, "\n")
 js>  console.log(`JavaScript says hi to ${name}`)
+ts>  const who: string = name.toUpperCase(); console.log(`TypeScript says hi to ${who}`)
+
+# ...and JSX builds a React element, rendered to HTML here
+print(renderToStaticMarkup(jsx`<p>JSX says hi to <b>{name}</b></p>`))

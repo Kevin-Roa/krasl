@@ -1,0 +1,12 @@
+# Optional chaining short-circuits the whole rest of the chain, like JavaScript.
+let highlighter = nil
+highlighter?.dispose()
+let o = {a: {b: fn() => 5, xs: [fn(k=1) => k * 10]}, m: fn(x) => {v: x}}
+print(o?.a.b(), highlighter?.a.b.c())
+print(highlighter?.[0](), o.a?.xs[0](), o.a?.xs[-1](k=4))
+print(highlighter?.x(1, k=2), o?.m(7).v, highlighter?.m(7).v)
+let f = nil
+print(f?.(k=1), f?.()?.x, o.m?.(3).v, o.zz?.(3).v)
+let calls = [0]
+let get = fn() { calls[0] += 1; return nil }
+print(get()?.a.b(), get()?.[1].c, calls[0])

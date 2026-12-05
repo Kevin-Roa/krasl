@@ -1,0 +1,252 @@
+# The landing page
+use js "react" {useState, useEffect}
+use "../components/CodeBlock" {CodeBlock, LangPill}
+use "../components/Icons" {Layers, Zap, Link, Globe, Box, Code, Play}
+use js "../lib/highlight.krasl?raw" as highlighter_source
+
+let HERO_CODE = '''
+use py numpy as np                       # a whole Python package
+let temps = [21.5, 23.1, 19.8, 25.4, 22.0]
+
+py {                                     # a Python block sees `temps`
+  arr = np.array(temps)
+  z = (arr - arr.mean()) / arr.std()
+}
+
+fn trend(xs) r { coef(lm(xs ~ seq_along(xs)))[[2]] }   # an R function body
+
+lua> function f(c) return c * 9 / 5 + 32 end           -- one line of Lua
+
+for i, t in temps {
+  print("{t}°C = {f(t):.1f}°F   z = {z[i]:+.2f}")
+}
+print("warming {trend(temps):.2f}° per day")
+'''
+
+let SWAPS = ["Python", "R", "Lua", "TypeScript", "JSX", "JavaScript"]
+
+let LADDER = [
+  {
+    name: "Package or file", short: "use py pandas as pd",
+    blurb: "Import whole libraries or source files from any language.",
+    code: '''
+use py pandas as pd
+use r ggplot2
+use lua "./physics.lua" as physics
+use js "lodash" as _
+
+let df = pd.DataFrame({x: [1, 2, 3], y: [2, 4, 9]})
+print(df.describe(), _.chunk([1, 2, 3, 4], 2), physics.gravity)
+''',
+  },
+  {
+    name: "Definition", short: 'fn mean(xs) py { ... }',
+    blurb: "Write one function's body in another language; call it like Krasl.",
+    code: '''
+fn mean(xs) py { return sum(xs) / len(xs) }
+fn sd(xs) r { sd(xs) }
+fn clamp(x, lo, hi) lua { return math.max(lo, math.min(hi, x)) }
+fn dot(a: number[], b: number[]) ts { return a.reduce((s, x, i) => s + x * b[i], 0) }
+
+let xs = [3, 1, 4, 1, 5]
+print(mean(xs), sd(xs), clamp(12, 0, 10), dot(xs, xs))
+''',
+  },
+  {
+    name: "Block", short: 'r { ... }',
+    blurb: "Drop a block of foreign code anywhere. It reads Krasl variables and defines new ones.",
+    code: '''
+let heights = [1.62, 1.75, 1.80, 1.68, 1.91]
+r {
+  model <- t.test(heights, mu = 1.70)
+  p <- model$p.value
+}
+print("p-value from R: {p:.3f}")
+''',
+  },
+  {
+    name: "Line", short: "py> import math",
+    blurb: "Prefix a single line with its language. Great for one-off calls.",
+    code: '''
+py> import math, statistics
+lua> function greet(n) return "hello, " .. n end
+let r2 = py> math.sqrt(2)
+print(r2, greet("lua"), r> paste("R", "too"))
+''',
+  },
+  {
+    name: "Expression", short: "py`len(x)` + 1",
+    blurb: "Embed a foreign expression inside Krasl, down to a single call.",
+    code: '''
+let words = ["polyglot", "scripting", "language"]
+let n = py`len(" ".join(words))` + lua`#words[1]`
+print("{n} characters, {js`new Date().getFullYear()`}")
+''',
+  },
+]
+
+let FEATURES = [
+  [Layers, "Real runtimes", "CPython, GNU R, Lua 5.4 and V8, so NumPy, pandas, the tidyverse, npm and pure-Lua rocks all behave exactly as usual."],
+  [Link, "Shared names", "Blocks read the Krasl variables they mention and hand back what they define. Functions cross every boundary, in both directions."],
+  [Zap, "Fast exchange", "Lua and JS run in-process, Python over a synchronous pipe. Big objects stay where they are as references; number arrays move as packed binary."],
+  [Code, "A language of its own", "Pipes, pattern matching, comprehensions, ranges, classes, format strings, defer, generators and async, with a syntax that stays out of the way."],
+  [Globe, "Runs in the browser", "Pyodide, webR and wasmoon take over in web pages, and npm packages come from esm.sh. The playground on this site is live."],
+  [Box, "Works with your bundler", "Plugins for Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm, JSX included. Pages only download the languages they use."],
+]
+
+let PERF = [
+  ["JavaScript / TypeScript", "js", 0, "inlined, no boundary"],
+  ["Lua", "lua", 2.9, "in-process WebAssembly"],
+  ["Python", "py", 27, "synchronous OS pipe"],
+  ["R", "r", 225, "socket relay"],
+]
+
+let BUNDLERS = [
+  ["Vite", "js", '''
+// vite.config.js
+import krasl from '@krasl/plugin-vite'
+export default { plugins: [krasl()] }
+'''],
+  ["Rsbuild", "js", '''
+// rsbuild.config.js
+import krasl from '@krasl/plugin-rsbuild'
+export default { plugins: [krasl()] }
+'''],
+  ["Webpack / Rspack", "js", '''
+// webpack.config.js  (or rspack.config.js with '@krasl/plugin-rspack')
+import krasl from '@krasl/plugin-webpack'
+export default { plugins: [krasl()] }
+'''],
+  ["esbuild", "js", '''
+import { build } from 'esbuild'
+import krasl from '@krasl/plugin-esbuild'
+await build({ entryPoints: ['main.krasl'], bundle: true, format: 'esm', splitting: true, outdir: 'dist', plugins: [krasl()] })
+'''],
+  ["Rollup / Rolldown / Farm", "js", '''
+import krasl from '@krasl/plugin-rollup'   // also plugin-rolldown and plugin-farm
+export default { input: 'src/main.krasl', plugins: [krasl()] }
+'''],
+  ["<script> tag", "html", '''
+<script type="module" src="krasl.browser.js"></script>
+<script type="text/krasl">
+  py> import numpy as np
+  print(np.linspace(0, 1, 5))
+</script>
+'''],
+]
+
+fn Swap() {
+  let [i, setI] = useState(0)
+  useEffect(() => {
+    let t = setInterval(() => setI(k => (k + 1) % len(SWAPS)), 1800)
+    () => clearInterval(t)
+  }, [])
+  jsx { <span className="swap" key={i}>{SWAPS[i]}</span> }
+}
+
+fn Install() {
+  let [copied, setCopied] = useState(false)
+  let copy = () => {
+    navigator.clipboard.writeText("npm install -g @krasl/krasl")
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1400)
+  }
+  jsx { <div className="install"><span>$ npm install -g @krasl/krasl</span><button onClick={copy}>{copied ? "Copied" : "Copy"}</button></div> }
+}
+
+fn Ladder() {
+  let [sel, setSel] = useState(2)
+  let rungs = LADDER.map((r, i) => jsx`
+    <button key={i} className={"rung" + (i === sel ? " active" : "")} onClick={() => setSel(i)} aria-pressed={i === sel}>
+      <b>{r.name}</b><code>{r.short}</code><span>{r.blurb}</span>
+    </button>`)
+  jsx {
+    <>
+      <div className="ladder">{rungs}</div>
+      <div className="ladder-detail"><CodeBlock code={LADDER[sel].code} /></div>
+    </>
+  }
+}
+
+fn Perf() {
+  let cards = PERF.map(([name, lang, us, how]) => {
+    # log scale so 0 µs and 225 µs both get a visible, honest-looking bar
+    let width = us == 0 ? 2 : 10 + 90 * Math.log10(us + 1) / Math.log10(226)
+    let color = "var(--lang-" + lang + ")"
+    jsx`
+      <div className="stat" key={name}>
+        <div className="k"><i className="pill-dot" style={{ width: 8, height: 8, borderRadius: 4, background: color, display: "inline-block" }} />{name}</div>
+        <div className="v">{us === 0 ? "≈0" : us}<small>µs / call</small></div>
+        <div className="bar"><i style={{ width: width + "%", background: color }} /></div>
+        <div className="k" style={{ marginTop: 8 }}>{how}</div>
+      </div>`
+  })
+  jsx { <div className="perf">{cards}</div> }
+}
+
+fn Bundlers() {
+  let [sel, setSel] = useState(0)
+  let tabs = BUNDLERS.map(([name], i) => jsx`<button key={name} className={i === sel ? "active" : ""} onClick={() => setSel(i)}>{name}</button>`)
+  let [label, lang, code] = BUNDLERS[sel]
+  jsx {
+    <div className="tabbed">
+      <div className="tabs" role="tablist">{tabs}</div>
+      <CodeBlock code={code} lang={lang} />
+    </div>
+  }
+}
+
+export fn Home() {
+  let features = FEATURES.map(([Icon, title, text]) => jsx`
+    <div className="feature" key={title}><div className="ico"><Icon /></div><h3>{title}</h3><p>{text}</p></div>`)
+  let excerpt = highlighter_source.split("\n# components call this")[0]
+
+  jsx {
+    <div className="home">
+      <section className="hero">
+        <div>
+          <div className="lang-pills">
+            {["krasl", "py", "r", "lua", "js", "ts", "jsx"].map((l) => <LangPill key={l} lang={l} />)}
+          </div>
+          <h1>Write Krasl.<br />Borrow <Swap />.</h1>
+          <p className="lead">
+            Krasl is a scripting language that lets JavaScript, TypeScript, Python, R and Lua live in the same file,
+            from whole packages down to a single expression, sharing variables and functions with no glue code.
+          </p>
+          <div className="ctas">
+            <a className="btn primary" href="#/docs/getting-started">Get started</a>
+            <a className="btn" href="#/playground"><Play /> Open the playground</a>
+          </div>
+          <Install />
+        </div>
+        <div className="hero-code"><CodeBlock code={HERO_CODE} /></div>
+      </section>
+
+      <section className="section">
+        <h2>Embed at any size</h2>
+        <p className="sub">Pick the granularity that fits: a package, one function, a block, a line, or a single expression. Click a level to see it.</p>
+        <Ladder />
+      </section>
+
+      <section className="section">
+        <h2>Why Krasl</h2>
+        <p className="sub">One language to orchestrate the best libraries from five ecosystems.</p>
+        <div className="features">{features}</div>
+      </section>
+
+      <section className="section">
+        <h2>Measured, not guessed</h2>
+        <p className="sub">Round-trip cost of one call from Krasl into each language on a laptop. Plain data is copied once; data frames, models and modules stay put as references.</p>
+        <Perf />
+      </section>
+
+      <section className="section">
+        <h2>Bring your build tool</h2>
+        <p className="sub">A plugin for every major bundler, or no build at all.</p>
+        <Bundlers />
+      </section>
+
+      <footer className="footer">Krasl · MIT licensed · Built with Krasl, React and Vite</footer>
+    </div>
+  }
+}

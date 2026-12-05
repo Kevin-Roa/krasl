@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest an idea for the language, a runtime, a plugin or the tooling
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the use case. Example programs help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Syntax, API or behaviour you'd like to see.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

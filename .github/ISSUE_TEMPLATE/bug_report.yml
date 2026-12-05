@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Krasl doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Please don't report security vulnerabilities here.** Use [a private security advisory](https://github.com/krasl/krasl/security/advisories/new) instead (see SECURITY.md).
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@krasl/krasl (language, compiler, CLI, runtimes)"
+        - "@krasl/plugin-* (bundler plugins)"
+        - "@krasl/mcp"
+        - VS Code extension
+        - Docs site / playground
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected, and what happened instead. Include the full error output.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest `.krasl` program (or config) that shows the problem. A playground share link is welcome too.
+      render: krasl
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Output of `krasl version`, `node --version`, `python --version`, `Rscript --version`, OS, and bundler + version if relevant. For browser issues, include the browser.
+      render: text
+    validations:
+      required: true

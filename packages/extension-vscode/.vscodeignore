@@ -1,0 +1,10 @@
+# Only these files go into the .vsix (scripts/package.mjs also stages just these).
+**
+!dist/extension.js
+!dist/server.js
+!syntaxes/**
+!language-configuration.json
+!icon.png
+!README.md
+!LICENSE
+!package.json

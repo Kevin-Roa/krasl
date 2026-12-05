@@ -1,0 +1,10 @@
+{
+  // Checks that the hand-written src/index.d.ts agrees with the JSDoc-typed implementation modules.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    // DOM: the MCP SDK declarations reference fetch types (HeadersInit)
+    "lib": ["ES2023", "DOM"],
+    "skipLibCheck": false
+  },
+  "include": ["*.ts"]
+}

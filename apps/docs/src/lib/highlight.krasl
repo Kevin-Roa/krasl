@@ -1,0 +1,147 @@
+# Syntax highlighting for this site: Shiki running the very TextMate grammar the VS Code extension
+# ships (packages/extension-vscode/syntaxes/krasl.tmLanguage.json). One grammar, two consumers, so
+# the editor and the site always agree. Shiki's JavaScript regex engine means no WebAssembly, and
+# everything is downloaded lazily: code shows as plain text until the highlighter is ready.
+use js "react" {useSyncExternalStore}
+
+let GRAMMAR = () => js`import("../../../../packages/extension-vscode/syntaxes/krasl.tmLanguage.json")`
+
+# The languages Krasl embeds are loaded up front...
+let CORE = ["python", "r", "lua", "javascript", "typescript", "jsx", "tsx"]
+
+var highlighter = nil
+var version = 0
+var wanted = set()
+
+async fn build() {
+  let names = [...wanted]
+  let [core, engine, krasl, ...langs] = await Promise.all([
+    js`import("shiki/core")`, js`import("shiki/engine/javascript")`, GRAMMAR(), ...names.map(n => LOADERS[n]()),
+  ])
+  let hl = await core.createHighlighterCore({
+    themes: [THEME],
+    langs: [{...krasl.default, name: "krasl", aliases: ["kr"]}, ...langs.map(m => m.default)],
+    engine: engine.createJavaScriptRegexEngine({forgiving: true}),
+  })
+  if highlighter != nil { highlighter.dispose() }
+  highlighter = hl
+  version += 1
+  for f in listeners { f() }
+}
+
+# highlight(code, lang) returns HTML (plain escaped text until Shiki has loaded, or for unknown languages)
+export fn highlight(code, lang = "krasl") {
+  let id = ALIASES[lang] ?? lang
+  want(id == "krasl" ? tags_in(code) : [id])
+  if highlighter == nil or not highlighter.getLoadedLanguages().includes(id) { return esc(code) }
+  let {tokens} = highlighter.codeToTokens(code, {lang: id, theme: THEME.name})
+  "\n".join(tokens.map(line => "".join(line.map(token_html))))
+}
+
+# components call this to re-render once the highlighter is (re)built
+export fn useHighlighter() => useSyncExternalStore(subscribe, () => version)
+
+var listeners = []
+fn subscribe(f) {
+  listeners.push(f)
+  () => { listeners = listeners.filter(g => g != f) }
+}
+
+# ...others (code fences, tagged strings like """sql) when a page first uses them. Compiled grammars are
+# cached, so a language Krasl embeds has to be there when the highlighter is created: rebuild it.
+var queue = Promise.resolve()
+var scheduled = false
+fn want(names) {
+  let missing = names.filter(n => n in LOADERS and n not in wanted)
+  if len(missing) == 0 { return }
+  for n in missing { wanted.add(n) }
+  if scheduled { return }
+  scheduled = true
+  setTimeout(() => {
+    scheduled = false
+    queue = queue.then(build).catch(e => console.warn("syntax highlighting unavailable:", e))
+  }, 0)
+}
+
+let TAGGED = RegExp(`("""|''')([A-Za-z][\w+#.-]*)[ \t]*$`, "gm")
+fn tags_in(code) => [...code.matchAll(TAGGED)].map(m => ALIASES[m[2].lower()] ?? m[2].lower())
+
+# Vite needs literal import() calls to split every grammar into its own chunk
+let LOADERS = js`({
+  python: () => import("shiki/langs/python.mjs"), r: () => import("shiki/langs/r.mjs"),
+  lua: () => import("shiki/langs/lua.mjs"), javascript: () => import("shiki/langs/javascript.mjs"),
+  typescript: () => import("shiki/langs/typescript.mjs"), jsx: () => import("shiki/langs/jsx.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"), shellscript: () => import("shiki/langs/shellscript.mjs"),
+  json: () => import("shiki/langs/json.mjs"), html: () => import("shiki/langs/html.mjs"),
+  css: () => import("shiki/langs/css.mjs"), sql: () => import("shiki/langs/sql.mjs"),
+  scss: () => import("shiki/langs/scss.mjs"), jsonc: () => import("shiki/langs/jsonc.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"), toml: () => import("shiki/langs/toml.mjs"),
+  xml: () => import("shiki/langs/xml.mjs"), markdown: () => import("shiki/langs/markdown.mjs"),
+  graphql: () => import("shiki/langs/graphql.mjs"), powershell: () => import("shiki/langs/powershell.mjs"),
+  regexp: () => import("shiki/langs/regexp.mjs"), docker: () => import("shiki/langs/docker.mjs"),
+  ini: () => import("shiki/langs/ini.mjs"), c: () => import("shiki/langs/c.mjs"),
+  cpp: () => import("shiki/langs/cpp.mjs"), rust: () => import("shiki/langs/rust.mjs"),
+  go: () => import("shiki/langs/go.mjs"), java: () => import("shiki/langs/java.mjs"),
+  csharp: () => import("shiki/langs/csharp.mjs"),
+})`
+
+# code-fence names and string tags -> Shiki language names
+let ALIASES = {kr: "krasl", py: "python", sh: "shellscript", bash: "shellscript", shell: "shellscript",
+  zsh: "shellscript", console: "shellscript", js: "javascript", mjs: "javascript", ts: "typescript",
+  yml: "yaml", md: "markdown", svg: "xml", gql: "graphql", ps1: "powershell", pwsh: "powershell",
+  regex: "regexp", dockerfile: "docker", "c++": "cpp", rs: "rust", cs: "csharp", "c#": "csharp"}
+
+fn esc(s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+
+let ITALIC = 1
+let BOLD = 2
+
+fn token_html(t) {
+  var style = t.color != nil and t.color != INK ? "color:" + t.color : ""
+  if t.fontStyle > 0 and t.fontStyle & ITALIC { style += ";font-style:italic" }
+  if t.fontStyle > 0 and t.fontStyle & BOLD { style += ";font-weight:600" }
+  style == "" ? esc(t.content) : '<span style="' + style + '">' + esc(t.content) + "</span>"
+}
+
+# A theme whose colors are the site's CSS variables (styles.css), so light and dark mode just work.
+let INK = "var(--code-ink)"
+fn rule(scope, color, fontStyle = nil) {
+  let settings = {foreground: color == "ink" ? INK : "var(--hl-{color})"}
+  if fontStyle != nil { settings.fontStyle = fontStyle }
+  {scope, settings}
+}
+
+let THEME = {
+  name: "krasl-site",
+  type: "light",
+  colors: {"editor.foreground": INK, "editor.background": "var(--code-bg)"},
+  tokenColors: [
+    rule(["comment", "punctuation.definition.comment"], "com", "italic"),
+    rule(["string", "markup.inline.raw", "markup.fenced_code"], "str"),
+    rule(["constant.numeric"], "num"),
+    rule(["constant.language", "variable.language", "support.constant", "constant.character", "constant.other.placeholder"], "con"),
+    rule(["keyword", "storage", "markup.heading"], "kw", "bold"),
+    rule(["keyword.operator"], "ink", ""),
+    rule(["keyword.operator.word", "keyword.operator.new", "keyword.operator.expression", "keyword.operator.logical.python",
+      "keyword.operator.wordlike"], "kw", "bold"),
+    rule(["keyword.operator.pipe", "keyword.operator.arrow", "keyword.operator.range",
+      "storage.type.function.arrow"], "op", ""),
+    rule(["entity.name.function", "support.function", "meta.function-call.generic", "variable.function"], "fn"),
+    rule(["support.function.builtin", "support.function.builtin.krasl"], "bi"),
+    rule(["entity.name.type", "entity.name.class", "entity.other.inherited-class", "support.class", "support.type"], "ty"),
+    rule(["support.type.property-name"], "fn"),
+    rule(["meta.decorator", "entity.name.function.decorator", "punctuation.definition.decorator"], "dec"),
+    rule(["entity.other.attribute-name"], "dec"),
+    # the polyglot seams: language tags, block braces, `py>` and the tags of JSX/HTML
+    rule(["keyword.other.language", "punctuation.section.embedded", "punctuation.separator.embedded", "entity.name.tag",
+      "punctuation.definition.tag"], "tag", "bold"),
+    # code inside strings ("{x}", `${x}`, f"{x}") and inside embeds is code again; interpolation braces are marked
+    rule(["meta.interpolation", "meta.template.expression", "meta.embedded"], "ink", ""),
+    rule(["punctuation.section.interpolation", "punctuation.definition.template-expression",
+      "constant.character.format.placeholder"], "tag", ""),
+    rule(["markup.bold"], "ink", "bold"),
+    rule(["markup.italic"], "ink", "italic"),
+  ],
+}
+
+want(CORE)   # the first build

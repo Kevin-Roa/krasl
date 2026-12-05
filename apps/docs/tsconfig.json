@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // The site itself is written in Krasl; only the Vite config is JavaScript.
+  "include": ["vite.config.js"]
+}

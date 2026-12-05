@@ -1,0 +1,102 @@
+{
+  "name": "@krasl/krasl",
+  "version": "0.1.0",
+  "description": "Krasl: a polyglot scripting language that fuses JavaScript, TypeScript, Python, R and Lua",
+  "type": "module",
+  "bin": {
+    "krasl": "bin/krasl.js"
+  },
+  "main": "src/index.js",
+  "types": "./src/index.d.ts",
+  "sideEffects": [
+    "./src/runtime/browser.js",
+    "./src/runtime/node.js",
+    "./src/browser.js",
+    "./src/register.js",
+    "./src/index.js",
+    "./bin/*",
+    "./dist/*"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./config": {
+      "types": "./src/config.d.ts",
+      "default": "./src/config.js"
+    },
+    "./compiler": {
+      "types": "./src/compiler/index.d.ts",
+      "default": "./src/compiler/index.js"
+    },
+    "./compiler/core": {
+      "types": "./src/compiler/core.d.ts",
+      "default": "./src/compiler/compile.js"
+    },
+    "./compiler/foreign": {
+      "types": "./src/compiler/foreign.d.ts",
+      "default": "./src/compiler/foreign.js"
+    },
+    "./runtime": "./src/runtime/node.js",
+    "./runtime/browser": "./src/runtime/browser.js",
+    "./runtime/browser/python": "./src/runtime/browser/python.js",
+    "./runtime/browser/r": "./src/runtime/browser/r.js",
+    "./runtime/browser/lua": "./src/runtime/browser/lua.js",
+    "./register": {
+      "types": "./src/register.d.ts",
+      "default": "./src/register.js"
+    },
+    "./browser": {
+      "types": "./src/browser.d.ts",
+      "default": "./src/browser.js"
+    },
+    "./client": {
+      "types": "./client.d.ts"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "dist",
+    "client.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.js",
+    "serve": "node scripts/serve.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [
+    "krasl",
+    "polyglot",
+    "language",
+    "python",
+    "r",
+    "lua",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krasl/krasl.git",
+    "directory": "packages/krasl"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "sucrase": "^3.35.1",
+    "wasmoon": "^1.16.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "pyodide": "^314.0.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}

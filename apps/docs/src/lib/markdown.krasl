@@ -1,0 +1,65 @@
+# Markdown -> HTML for the docs, with Shiki-highlighted code blocks, heading anchors and a table of contents.
+use js "marked" {Marked}
+use "./highlight" {highlight}
+use "./share" {playground_link}
+
+let LANG_LABELS = {krasl: "krasl", py: "python", python: "python", r: "R", lua: "lua", js: "javascript",
+  ts: "typescript", jsx: "jsx", tsx: "tsx", sh: "shell", bash: "shell", json: "json", html: "html", css: "css",
+  sql: "sql", yaml: "yaml", text: "text"}
+
+export fn slugify(text) {
+  text.lower()
+    .replace(RegExp(`<[^>]+>`, "g"), "")
+    .replace(RegExp(`&[a-z]+;`, "g"), "")
+    .replace(RegExp(`[^\w\s-]`, "g"), "")
+    .trim()
+    .replace(RegExp(`\s+`, "g"), "-")
+}
+
+export fn code_html(text, lang = "") {
+  let l = (lang ?? "").split(" ")[0]
+  let label = LANG_LABELS[l] ?? (l != "" ? l : "text")
+  let body = highlight(text, l == "" ? "text" : l)
+  let try_it = l == "krasl" ? "<a href=\"{playground_link(text)}\" title=\"Open this code in the playground\">Try it ↗</a>" : ""
+  """<div class="code"><div class="code-bar"><span class="lang">{label}</span><span class="spacer"></span>{try_it}<button data-copy title="Copy code">Copy</button></div><pre><code>{body}</code></pre></div>"""
+}
+
+# turn links between the markdown files into in-site routes
+fn doc_href(href) {
+  let m = RegExp(`^(?:\./)?([\w-]+)\.md(?:#(.*))?$`).exec(href)
+  if m == nil { return href }
+  "#/docs/{m[1]}" + (m[2] ? "/{m[2]}" : "")
+}
+
+var toc = []
+var page_slug = ""
+
+fn heading_html(depth, inner, raw) {
+  let id = slugify(raw)
+  if depth > 1 and depth < 4 { toc.push({depth, id, text: inner.replace(RegExp(`<[^>]+>`, "g"), "")}) }
+  let anchor = depth > 1 ? "<a class=\"anchor\" href=\"#/docs/{page_slug}/{id}\" aria-label=\"Link to this section\">#</a>" : ""
+  "<h{depth} id=\"{id}\">{inner}{anchor}</h{depth}>"
+}
+
+let md = js {
+  new Marked({
+    gfm: true,
+    renderer: {
+      code(tok) { return code_html(tok.text, tok.lang) },
+      heading(tok) { return heading_html(tok.depth, this.parser.parseInline(tok.tokens), tok.text) },
+      link(tok) {
+        const text = this.parser.parseInline(tok.tokens)
+        const href = doc_href(tok.href)
+        const ext = /^https?:/.test(href)
+        return `<a href="${href}"${ext ? ' target="_blank" rel="noreferrer"' : ''}>${text}</a>`
+      },
+    },
+  })
+}
+
+export fn render_markdown(source, slug) {
+  toc = []
+  page_slug = slug
+  let html = md.parse(source)
+  {html, toc: [...toc]}
+}

@@ -1,0 +1,176 @@
+{
+  "name": "@krasl/extension-vscode",
+  "private": true,
+  "displayName": "Krasl",
+  "description": "Krasl language support: IntelliSense, diagnostics, outline and highlighting, including embedded Python, R, Lua, JavaScript and TypeScript",
+  "version": "0.1.0",
+  "publisher": "krasl",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krasl/krasl.git",
+    "directory": "packages/extension-vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "keywords": [
+    "krasl",
+    "polyglot",
+    "python",
+    "r",
+    "lua",
+    "typescript"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:krasl"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "watch": "node scripts/build.mjs --watch",
+    "grammar": "node scripts/build-grammar.mjs",
+    "grammar:check": "node scripts/build-grammar.mjs --check",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "install-local": "node scripts/install-local.mjs"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "krasl",
+        "aliases": [
+          "Krasl",
+          "krasl"
+        ],
+        "extensions": [
+          ".krasl",
+          ".kr"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icon.png",
+          "dark": "./icon.png"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "krasl",
+        "scopeName": "source.krasl",
+        "path": "./syntaxes/krasl.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.python": "python",
+          "meta.embedded.line.python": "python",
+          "meta.embedded.block.r": "r",
+          "meta.embedded.line.r": "r",
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.line.lua": "lua",
+          "meta.embedded.block.javascript": "javascript",
+          "meta.embedded.line.javascript": "javascript",
+          "meta.embedded.block.javascriptreact": "javascriptreact",
+          "meta.embedded.line.javascriptreact": "javascriptreact",
+          "meta.embedded.block.typescript": "typescript",
+          "meta.embedded.line.typescript": "typescript",
+          "meta.embedded.block.typescriptreact": "typescriptreact",
+          "meta.embedded.line.typescriptreact": "typescriptreact",
+          "meta.embedded.block.sql": "sql",
+          "meta.embedded.block.html": "html",
+          "meta.embedded.block.css": "css",
+          "meta.embedded.block.scss": "scss",
+          "meta.embedded.block.jsonc": "jsonc",
+          "meta.embedded.block.json": "json",
+          "meta.embedded.block.yaml": "yaml",
+          "meta.embedded.block.toml": "toml",
+          "meta.embedded.block.xml": "xml",
+          "meta.embedded.block.markdown": "markdown",
+          "meta.embedded.block.graphql": "graphql",
+          "meta.embedded.block.shellscript": "shellscript",
+          "meta.embedded.block.powershell": "powershell",
+          "meta.embedded.block.dockerfile": "dockerfile",
+          "meta.embedded.block.ini": "ini",
+          "meta.embedded.block.c": "c",
+          "meta.embedded.block.cpp": "cpp",
+          "meta.embedded.block.rust": "rust",
+          "meta.embedded.block.go": "go",
+          "meta.embedded.block.java": "java",
+          "meta.embedded.block.csharp": "csharp",
+          "meta.embedded.block.krasl": "krasl"
+        },
+        "tokenTypes": {
+          "meta.interpolation.krasl": "other",
+          "meta.interpolation.krasl string": "string",
+          "meta.interpolation.krasl comment": "comment",
+          "meta.string.tagged.double.krasl": "other",
+          "meta.string.tagged.single.krasl": "other"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Krasl",
+      "properties": {
+        "krasl.diagnostics.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Report syntax and compile errors from the Krasl compiler as you type."
+        },
+        "krasl.diagnostics.delay": {
+          "type": "number",
+          "default": 250,
+          "minimum": 0,
+          "description": "Milliseconds to wait after the last edit before re-checking a file."
+        },
+        "krasl.completion.snippets": {
+          "type": "boolean",
+          "default": true,
+          "description": "Offer snippets (fn, if, for, match, class, py blocks, ...) in completion."
+        },
+        "krasl.embedded.forwarding": {
+          "type": "boolean",
+          "default": true,
+          "description": "Inside embedded foreign code (py { }, ts> ..., lua`...`), forward completion, hover, signature help and go-to-definition to the extension that handles that language."
+        },
+        "krasl.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "scope": "window",
+          "description": "Trace the communication between VS Code and the Krasl language server (Output > Krasl Language Server)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "krasl.restartServer",
+        "title": "Restart Language Server",
+        "category": "Krasl"
+      }
+    ]
+  },
+  "devDependencies": {
+    "@krasl/krasl": "*",
+    "@types/vscode": "^1.91.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vscode-languageclient": "^12.0.0",
+    "vscode-languageserver": "^11.0.2",
+    "vscode-languageserver-textdocument": "^1.0.16"
+  }
+}

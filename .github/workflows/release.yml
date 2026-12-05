@@ -1,0 +1,122 @@
+name: Release
+
+# On every push to main, changesets/action does one of two things:
+#   - if there are unreleased changesets, it opens or updates a "Version Packages" PR
+#     (npm run version-packages);
+#   - if that PR was just merged (no changesets left, new versions in package.json), it runs
+#     `npm run release`, which builds and publishes every new version to npm with provenance
+#     and creates the git tags and GitHub releases.
+# When @krasl/extension-vscode gets a new version (it is private on npm, so it is only tagged),
+# the `vscode` job packages the .vsix, publishes it to the VS Code Marketplace and Open VSX,
+# and attaches it to the GitHub release.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: version or publish
+    if: github.repository == 'krasl/krasl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write        # version commits, tags, GitHub releases
+      pull-requests: write   # the "Version Packages" PR
+      id-token: write        # npm provenance
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      publishedPackages: ${{ steps.changesets.outputs.publishedPackages }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+
+      - name: Create the release PR or publish to npm
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          version: npm run version-packages
+          publish: npm run release
+          title: Version Packages
+          commit: 'chore: version packages'
+          createGithubReleases: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: 'true'
+
+  vscode:
+    name: publish VS Code extension
+    needs: release
+    if: needs.release.outputs.published == 'true' && contains(needs.release.outputs.publishedPackages, '"@krasl/extension-vscode"')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write        # upload the .vsix to the GitHub release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Package the extension
+        id: package
+        run: |
+          npm run package -w @krasl/extension-vscode
+          VERSION=$(node -p "require('./packages/extension-vscode/package.json').version")
+          VSIX=$(find packages/extension-vscode -maxdepth 2 -name '*.vsix' -newer packages/extension-vscode/package.json | head -n 1)
+          if [ -z "$VSIX" ]; then VSIX=$(find packages/extension-vscode -maxdepth 2 -name '*.vsix' | head -n 1); fi
+          if [ -z "$VSIX" ]; then echo "::error::no .vsix was produced by npm run package"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "vsix=$VSIX" >> "$GITHUB_OUTPUT"
+          echo "tag=@krasl/extension-vscode@$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to the VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then echo "::warning::VSCE_PAT is not set; skipping the VS Code Marketplace"; exit 0; fi
+          npx --no-install vsce publish --packagePath "${{ steps.package.outputs.vsix }}"
+
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then echo "::warning::OVSX_PAT is not set; skipping Open VSX"; exit 0; fi
+          npx --yes ovsx publish "${{ steps.package.outputs.vsix }}" --pat "$OVSX_PAT"
+
+      - name: Attach the .vsix to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.package.outputs.tag }}
+          VSIX: ${{ steps.package.outputs.vsix }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --notes "See packages/extension-vscode/CHANGELOG.md" --verify-tag
+          fi
+          gh release upload "$TAG" "$VSIX" --clobber

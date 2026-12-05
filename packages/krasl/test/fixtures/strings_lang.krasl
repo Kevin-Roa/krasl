@@ -1,0 +1,25 @@
+# Language-tagged multiline strings: the tag (after the opening quotes) is only a
+# syntax-highlighting hint. It is stripped and the body is dedented as usual.
+let user_id = 42
+let query = """sql
+  SELECT name
+    FROM users
+   WHERE id = {user_id}
+  """
+print(query)
+
+let style = '''css
+  .card { padding: 4px; }
+  .card:hover { color: {not interpolated}; }
+  '''
+print(style)
+
+let snippet = """c++   
+    int main() \{ return {user_id - 42}; }
+    """
+print(snippet)
+print(len(query), query == "SELECT name\n  FROM users\n WHERE id = 42")
+
+# not a tag: text follows on the same line
+let plain = """Hello world"""
+print(plain)

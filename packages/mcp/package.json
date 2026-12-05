@@ -1,0 +1,54 @@
+{
+  "name": "@krasl/mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol server for Krasl: lets AI agents run, check and compile Krasl programs and read the Krasl docs",
+  "type": "module",
+  "bin": {
+    "krasl-mcp": "bin/krasl-mcp.js"
+  },
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/copy-docs.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "keywords": [
+    "krasl",
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "ai",
+    "agent",
+    "polyglot"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krasl/krasl.git",
+    "directory": "packages/mcp"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@krasl/krasl": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  // Type tests for the published declarations of @krasl/krasl, resolved through package.json "exports"
+  // exactly as a consumer would (self-reference). skipLibCheck is off so the .d.ts files themselves are checked.
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "allowJs": false,
+    "checkJs": false,
+    "skipLibCheck": false
+  },
+  "include": ["*.ts"]
+}
