@@ -38,7 +38,7 @@ krasl app.krasl [args]                        # run a program
 krasl                                         # polyglot REPL
 krasl eval 'print(py`2 ** 100`)'              # run a snippet
 krasl compile app.krasl -o app.mjs [--browser]  # emit a JavaScript ES module
-krasl check app.krasl                         # syntax check without running
+krasl check app.krasl [--strict|--no-types]  # check syntax and types without running
 krasl config                                  # print the resolved config and its file
 krasl --config <file> ... | --no-config ...   # choose or skip the config file
 ```
@@ -66,6 +66,8 @@ Or `node --import @krasl/krasl/register app.js`.
 | `@krasl/krasl/runtime/browser` | the browser runtime, with lazy Python, R and Lua backends |
 | `@krasl/krasl/browser` | the in-browser compiler and runtime (`run`, `compileAsync`, `configure`, `preload`, ...) |
 | `@krasl/krasl/config` | `defineConfig` and helpers for `krasl.config.js`, without the runtime |
+| `@krasl/krasl/types` | the type system: `checkSource`, plus the analysis and inference the language server uses |
+| `@krasl/krasl/types/node` | `checkFile` and a file-system host that follows `use "./other"` imports |
 | `@krasl/krasl/client` | TypeScript declarations for `.krasl` imports: add `"types": ["@krasl/krasl/client"]` to `tsconfig.json` |
 
 ## Bundlers
@@ -110,6 +112,7 @@ export default defineConfig({ languages: { r: false, python: { packages: ['numpy
 
 - [Getting started](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/getting-started.md)
 - [Language reference](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/language.md)
+- [Type system](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/types.md)
 - [Polyglot interop](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/interop.md)
 - [Bundlers & browsers](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/bundlers.md)
 - [Configuration](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/configuration.md)

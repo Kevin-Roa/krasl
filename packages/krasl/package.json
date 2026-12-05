@@ -38,6 +38,14 @@
       "types": "./src/compiler/foreign.d.ts",
       "default": "./src/compiler/foreign.js"
     },
+    "./types": {
+      "types": "./src/types/index.d.ts",
+      "default": "./src/types/index.js"
+    },
+    "./types/node": {
+      "types": "./src/types/node.d.ts",
+      "default": "./src/types/node.js"
+    },
     "./runtime": "./src/runtime/node.js",
     "./runtime/browser": "./src/runtime/browser.js",
     "./runtime/browser/python": "./src/runtime/browser/python.js",
@@ -68,8 +76,9 @@
   "scripts": {
     "build": "node scripts/build.js",
     "serve": "node scripts/serve.js",
+    "globals": "node scripts/build-js-globals.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/lazy.test.js test/marshal.test.js"
+    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/lazy.test.js test/marshal.test.js test/types.test.js"
   },
   "keywords": [
     "krasl",
