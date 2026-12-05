@@ -123,8 +123,8 @@ Releases are automated with [Changesets](https://github.com/changesets/changeset
 
 1. Merged changesets accumulate on `main`. The workflow keeps a **"Version Packages"** PR up to date. That PR runs `npm run version-packages`, which bumps versions, updates internal dependency ranges, writes `CHANGELOG.md` files and refreshes `package-lock.json`.
 2. A maintainer merges the Version Packages PR. The workflow then runs `npm run release` (`npm run build && changeset publish`), which:
-   - publishes every package with a new version to npm with [provenance](https://docs.npmjs.com/generating-provenance-statements),
+   - publishes every package with a new version to npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers) (GitHub OIDC, no token), which also adds [provenance](https://docs.npmjs.com/generating-provenance-statements),
    - creates git tags (`@krasl/krasl@x.y.z`, ...) and GitHub releases.
 3. If `@krasl/extension-vscode` got a new version, the workflow packages the `.vsix`, publishes it to the VS Code Marketplace (trusted publishing over GitHub OIDC, no token) and Open VSX (`OVSX_PAT`), and attaches it to the extension's GitHub release. If `OVSX_PAT` is missing, the Open VSX step is skipped with a warning.
 
-Repository secrets: `NPM_TOKEN` (an npm automation token with publish rights to `@krasl`), `OVSX_PAT`. The docs site is deployed to GitHub Pages by `.github/workflows/docs.yml` on every push to `main` that touches it.
+Repository secrets: `OVSX_PAT`. npm and the VS Code Marketplace trust `Kevin-Roa/krasl` / `release.yml` directly, so they need no secret. The docs site is deployed to GitHub Pages by `.github/workflows/docs.yml` on every push to `main` that touches it.

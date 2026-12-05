@@ -31,7 +31,7 @@ jobs:
     permissions:
       contents: write        # version commits, tags, GitHub releases
       pull-requests: write   # the "Version Packages" PR
-      id-token: write        # npm provenance
+      id-token: write        # npm trusted publishing (OIDC) and provenance
     outputs:
       published: ${{ steps.changesets.outputs.published }}
       publishedPackages: ${{ steps.changesets.outputs.publishedPackages }}
@@ -40,11 +40,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # npm trusted publishing needs Node 22.14+ and npm 11.5.1+. No registry-url: that would
+      # write an .npmrc auth-token line, and there is no token. npm authenticates with the job's
+      # OIDC token and adds provenance automatically. No dependency cache in release builds.
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
-          cache: npm
-          registry-url: https://registry.npmjs.org
+          node-version: 24
+          package-manager-cache: false
+
+      - run: npm install -g npm@^11.5.1
 
       - run: npm ci
 
@@ -59,9 +63,6 @@ jobs:
           createGithubReleases: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: 'true'
 
   vscode:
     name: publish VS Code extension
