@@ -78,6 +78,16 @@ Inside foreign code (`py { }`, `py> ...`, ``py`...` ``, the same forms for `r`, 
 
 This works best with VS Code's built-in TypeScript and JavaScript support. It depends on the other extension accepting documents that aren't files on disk. Some don't (Pylance, for example, only serves `file:` documents), so inside a `py` block you may only get Krasl names.
 
+## Language plugin embeds
+
+The extension reads each project's [language plugin configuration](language-plugins.md) in a trusted workspace. It uses registered IDs and aliases for snippets, tag hovers, and the language status item. The compiler validates embeds and reports plugin errors in the original source. Saving `krasl.config.js`, `.mjs`, or `.cjs` refreshes the plugin list and diagnostics. Use **Krasl: Restart Language Server** after changing code in an imported plugin module.
+
+The built-in formats have TextMate highlighting. The extension highlights custom tags and forwards requests inside their bodies using the language mode selected by the plugin. Each embed gets a separate virtual document, with its original whitespace preserved. Forwarding works with providers that accept virtual documents for that language.
+
+A custom plugin can specify an editor language ID and file extension with `editor: { languageId: 'jsonc', extension: '.jsonc' }` on its descriptor. The extension uses the plugin ID as the language mode when it has no known format mapping or `editor` metadata.
+
+In Restricted Mode, the extension provides syntax highlighting and forwarding for known formats. Executable project configs and plugin diagnostics require workspace trust. Register editor-visible plugins in a Krasl config file.
+
 ## Highlighting
 
 - **Embedded code** in blocks, lines and inline expressions is highlighted with each language's own grammar, and VS Code uses that language's comment toggling and bracket rules inside it. `if r { }` is read as a condition, not an R block.

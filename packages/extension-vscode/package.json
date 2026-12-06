@@ -33,7 +33,8 @@
   ],
   "capabilities": {
     "untrustedWorkspaces": {
-      "supported": true
+      "supported": "limited",
+      "description": "Workspace language plugin configs run only in trusted workspaces."
     }
   },
   "scripts": {

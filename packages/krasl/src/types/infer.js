@@ -350,7 +350,7 @@ export class Infer {
     try {
       const text = this.a.src.slice(r.start, r.end);
       if (text.trim()) {
-        const p = new Parser(text, '<expr>');
+        const p = new Parser(text, '<expr>', { languageRegistry: this.a.languageRegistry });
         p.parenStack = [true];
         node = p.parseExpr();
       }
@@ -672,7 +672,7 @@ export class Infer {
     const text = this.a.src.slice(r.start + 1, Math.max(r.start + 1, r.end - 1));
     /** @type {{ body: Node[] }} */
     let prog;
-    try { prog = new Parser(text, '<body>').parseProgram(); } catch { return UNKNOWN; }
+    try { prog = new Parser(text, '<body>', { languageRegistry: this.a.languageRegistry }).parseProgram(); } catch { return UNKNOWN; }
     const base = r.start + 1;
     /** @type {Type[]} */
     const out = [];
@@ -840,6 +840,7 @@ export class Infer {
       }
       case 'BigInt': return BIGINT;
       case 'Str': return lit(n.value);
+      case 'LanguageEmbed': return n.resultType === 'string' ? STR : ANY;
       case 'Template': return STR;
       case 'Bool': return lit(!!n.value);
       case 'Nil': return NIL;

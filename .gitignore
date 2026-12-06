@@ -18,6 +18,7 @@ packages/mcp/examples/
 scratch/
 
 # logs, caches, editor/OS files
+.turbo/
 *.log
 npm-debug.log*
 .eslintcache

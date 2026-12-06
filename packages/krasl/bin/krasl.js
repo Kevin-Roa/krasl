@@ -5,7 +5,8 @@ import { resolve, dirname, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import '../src/register.js';
-import { compile, parse, KraslSyntaxError, tsTransform, checkLanguages } from '../src/compiler/index.js';
+import { compileAsync, KraslSyntaxError, tsTransform } from '../src/compiler/index.js';
+import { prepareCompilation } from '../src/compiler/compile.js';
 import { loadConfig } from '../src/config/load.js';
 import { setConfig, getConfig, configSource } from '../src/config/state.js';
 import { compileOptions } from '../src/config/normalize.js';
@@ -85,7 +86,7 @@ async function runFile(file, args) {
   }
 }
 
-function compileCmd(argv) {
+async function compileCmd(argv) {
   /** @type {string | null} */
   let file = null, out = null;
   let runtimeUrl = '@krasl/krasl/runtime';
@@ -101,7 +102,7 @@ function compileCmd(argv) {
   if (!file) die('usage: krasl compile <file> [-o out.js] [--browser] [--runtime <url>]');
   const src = readFileSync(file, 'utf8');
   try {
-    const { code } = compile(src, { ...compileOptions(getConfig()), file, runtimeUrl, asyncLangs });
+    const { code } = await compileAsync(src, { ...compileOptions(getConfig()), file, runtimeUrl, asyncLangs, target: asyncLangs.length ? 'browser' : 'node' });
     if (out) writeFileSync(out, code); else process.stdout.write(code);
   } catch (e) { reportError(e); process.exit(1); }
 }
@@ -111,16 +112,17 @@ async function checkCmd(argv) {
   if (!files.length) die(HELP);
   const configured = getConfig().typeCheck;
   const mode = argv.includes('--no-types') ? 'off' : argv.includes('--strict') ? 'strict' : configured || 'basic';
+  const opts = compileOptions(getConfig());
   const { checkFile, createNodeHost } = mode === 'off' ? { checkFile: null, createNodeHost: null } : await import('../src/types/node.js');
-  const host = createNodeHost ? createNodeHost() : null;
+  const host = createNodeHost ? createNodeHost(opts) : null;
   let errors = 0, warnings = 0;
   for (const file of files) {
     let src;
     try { src = readFileSync(file, 'utf8'); } catch { die(`krasl check: cannot read ${file}`); }
-    try { parse(src, file); compile(src, { ...compileOptions(getConfig()), file }); }
+    try { await compileAsync(src, { ...opts, file }); }
     catch (e) { reportError(e); errors++; continue; }
     if (!checkFile || !host) { console.log(`${file}: ok`); continue; }
-    const diags = checkFile(file, { mode, host, source: src }).filter((d) => d.severity === 'error' || d.severity === 'warning');
+    const diags = checkFile(file, { mode, host, source: src, languageRegistry: opts.languageRegistry }).filter((d) => d.severity === 'error' || d.severity === 'warning');
     for (const d of diags) {
       const color = d.severity === 'error' ? '\x1b[31m' : '\x1b[33m';
       process.stderr.write(`${file}:${d.line}:${d.column} ${color}${d.severity}\x1b[0m ${d.message} \x1b[2m(${d.code})\x1b[0m\n`);
@@ -140,11 +142,11 @@ function createSession() {
   const state = {};
   return {
     async run(src) {
-      const ast = parse(src, '<repl>');
       const opts = compileOptions(getConfig());
       const ts = opts.tsTransform !== undefined ? opts.tsTransform : tsTransform;
-      checkLanguages(ast, { file: '<repl>', src, disabledLangs: opts.disabledLangs, tsTransform: !!ts });
-      const gen = new CodeGen({ file: '<repl>', src, repl: true, replScope: scope, blockBase: mod.blocks.length, tsTransform: ts || null });
+      const options = { ...opts, file: '<repl>', tsTransform: ts };
+      const { ast } = await prepareCompilation(src, options);
+      const gen = new CodeGen({ ...options, src, repl: true, replScope: scope, blockBase: mod.blocks.length });
       const { header, body } = gen.generate(ast);
       for (const [k, v] of gen.rootScope.vars) scope.set(k, v);
       const code = [...header, body.replace(/\u0001\d+\u0001/g, '')].join('\n');
@@ -230,7 +232,7 @@ const [cmd, ...rest] = argv;
 switch (cmd) {
   case undefined: case 'repl': await repl(); break;
   case 'run': if (!rest[0]) die(HELP); await runFile(rest[0], rest.slice(1)); break;
-  case 'compile': compileCmd(rest); break;
+  case 'compile': await compileCmd(rest); break;
   case 'check': if (!rest[0]) die(HELP); await checkCmd(rest); break;
   case 'config': configCmd(); break;
   case 'eval': case '-e': await evalCmd(rest.join(' ')); break;

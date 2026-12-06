@@ -71,6 +71,19 @@ let style = '''css
 
 Compatibility note: a triple-quoted string whose first line is a single word, such as `"""Hello` followed by a newline, now reads that word as a tag. Move the word to the next line if it is meant as text.
 
+## Language plugin embeds
+
+Put the tag before the quotes to compile the body with a registered language plugin. The opening quotes are followed by a newline, and the matching closing quotes go on their own line. Both `'''` and `"""` delimiters preserve the body's indentation and pass the text to the plugin without Krasl interpolation.
+
+```krasl
+let settings = json'''
+  { "title": "Hello", "count": 3 }
+'''
+print(settings.title)
+```
+
+See [Language plugins](language-plugins.md) for the format list, installation, and examples.
+
 ## Bindings
 
 ```krasl

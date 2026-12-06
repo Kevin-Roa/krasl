@@ -1,0 +1,27 @@
+{
+  "name": "@krasl/lang-jsx",
+  "version": "0.1.0",
+  "description": "Scan and transform JSX in Krasl",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./transform": {
+      "types": "./src/transform.d.ts",
+      "default": "./src/transform.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "sucrase": "^3.35.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

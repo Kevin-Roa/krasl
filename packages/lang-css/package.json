@@ -1,0 +1,26 @@
+{
+  "name": "@krasl/lang-css",
+  "version": "0.1.0",
+  "description": "Validate embedded CSS",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "css-tree": "^3.2.1"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

@@ -11,7 +11,10 @@ on:
       - 'packages/**'
       - 'packages-internal/**'
       - 'examples/**'
+      - 'package.json'
       - 'package-lock.json'
+      - 'tsconfig.base.json'
+      - 'turbo.json'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -42,7 +45,6 @@ jobs:
           use-public-rspm: true
       - run: Rscript -e 'install.packages("jsonlite", repos = "https://cloud.r-project.org")'
       - run: npm ci
-      - run: npm run build
       - run: npm run docs:build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4

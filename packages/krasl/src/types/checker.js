@@ -200,7 +200,7 @@ function tokenPass(a, mode, out) {
 function astPass(a, mode, out) {
   /** @type {{ body: Node[] }} */
   let prog;
-  try { prog = new Parser(a.src, '<check>').parseProgram(); } catch { return; }
+  try { prog = new Parser(a.src, '<check>', { languageRegistry: a.languageRegistry }).parseProgram(); } catch { return; }
   new AstChecker(a, mode, out).run(prog.body);
 }
 

@@ -1,7 +1,10 @@
 // Krasl code generator: AST -> JavaScript (ES module).
+import jsxLanguage from '@krasl/lang-jsx';
+import tsxLanguage from '@krasl/lang-tsx';
 import { KraslSyntaxError } from './lexer.js';
 import { freeIdentifiers, definedNames, isSingleJsExpression, returnLastJsExpression, LANG_ALIASES } from './foreign.js';
 import { BUILTIN_NAMES } from './builtins-list.js';
+import { transformLanguageEmbed } from './language-embed.js';
 
 const JS_RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval undefined NaN Infinity').split(' '));
 
@@ -40,6 +43,10 @@ export class CodeGen {
     this.chainTemps = []; // temporaries of optional chains, declared once at the top of the output
     this.blocks = [];
     this.imports = [];
+    /** @type {Set<string> | null} */
+    this.dependencies = null;
+    this.pluginImports = null;
+    this.pluginOutput = null;
     this.usedBuiltins = new Set();
     this.scope = new Scope(null, 'module');
     this.fnDepth = 0;
@@ -188,12 +195,18 @@ export class CodeGen {
       if (this.useSpecs.length) header.push(`__m.uses.push(...${JSON.stringify(this.useSpecs)});`);
       if (langs.size) header.push(`await __k.ready(${JSON.stringify([...langs])}, __m);`);
       if (builtinDecl) header.push(builtinDecl);
+      for (const [specifier, name] of this.pluginImports || []) header.unshift(`const ${name} = await __k.replImport(${JSON.stringify(specifier)});`);
       if (this.usesJsx) header.unshift(`const __jsx = await __k.replImport(${JSON.stringify(this.opts.jsxImportSource || 'react')});`);
       return { header, body, blocks: blockData };
     }
     if (this.opts.runtimeGlobal) header.push(`const __k = globalThis.${this.opts.runtimeGlobal === true ? '__krasl_runtime' : this.opts.runtimeGlobal};`);
     else header.push(`import * as __k from ${JSON.stringify(this.opts.runtimeUrl || '@krasl/krasl/runtime')};`);
     for (const imp of this.imports) header.push(imp);
+    for (const [specifier, name] of this.pluginImports || []) {
+      const resolve = this.opts.resolvePluginImport ?? this.opts.resolveImport;
+      const resolved = resolve ? resolve(specifier, 'js') : specifier;
+      header.push(`import * as ${name} from ${JSON.stringify(resolved)};`);
+    }
     if (this.usesJsx) {
       const src = this.opts.jsxImportSource || 'react';
       header.push(`import * as __jsx from ${JSON.stringify(this.opts.resolveImport ? this.opts.resolveImport(src, 'js') : src)};`);
@@ -966,8 +979,12 @@ export class CodeGen {
   jsCode(lang, code, jsx = false) {
     if (lang === 'ts' || jsx) {
       if (!this.tsTransform) throw this.error('TypeScript/JSX support is not available (sucrase missing)');
-      if (jsx) this.usesJsx = true;
-      return this.tsTransform(code, { ts: lang === 'ts', jsx }).replace(/\n+$/, '');
+      if (jsx) {
+        this.usesJsx = true;
+        const plugin = lang === 'ts' ? tsxLanguage : jsxLanguage;
+        return plugin.transform(code, this.tsTransform).replace(/\n+$/, '');
+      }
+      return this.tsTransform(code, { ts: true, jsx: false }).replace(/\n+$/, '');
     }
     return code;
   }
@@ -1051,11 +1068,42 @@ export class CodeGen {
   }
 
   // ---------- expressions ----------
+  genLanguageEmbed(node) {
+    this.pluginOutput ??= new WeakMap();
+    const cached = this.pluginOutput.get(node);
+    if (cached !== undefined) return cached;
+    const result = transformLanguageEmbed(node, this.opts.languageRegistry, this.opts);
+    for (const dependency of result.dependencies || []) (this.dependencies ??= new Set()).add(dependency);
+    let code;
+    if (result.kind === 'value') code = result.code;
+    else {
+      const parameters = [], args = [];
+      for (const { specifier, parameter } of result.imports || []) {
+        this.pluginImports ??= new Map();
+        let name = this.pluginImports.get(specifier);
+        if (!name) {
+          do { name = this.temp('krasl_import'); } while (this.kraslIds?.has(name) || this.rootLets?.has(name));
+          this.pluginImports.set(specifier, name);
+        }
+        parameters.push(parameter);
+        args.push(name);
+      }
+      const body = result.body.split('\n').map((line, i) => {
+        const origin = result.sourceLines?.[i];
+        return origin ? `${line}${MARK}${node.sourceLine + origin - 1}${MARK}` : line;
+      }).join('\n');
+      code = `((${parameters.join(',')}) => {\n${body}\n})(${args.join(',')})`;
+    }
+    this.pluginOutput.set(node, code);
+    return code;
+  }
+
   expr(e) {
     switch (e.type) {
       case 'Num': return e.raw && /^0[xob]/i.test(e.raw) ? e.raw : (Object.is(e.value, -0) ? '-0' : String(e.value));
       case 'BigInt': return `${e.value}n`;
       case 'Str': return JSON.stringify(e.value);
+      case 'LanguageEmbed': return this.genLanguageEmbed(e);
       case 'Bool': return e.value ? 'true' : 'false';
       case 'Nil': return 'null';
       case 'Self': return 'this';

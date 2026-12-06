@@ -25,7 +25,7 @@ export function resolveKraslImport(from, spec) {
  * A host that follows Krasl imports through the file system. Analyses are cached per file.
  * @returns {import('./node.js').NodeHost}
  */
-export function createNodeHost() {
+export function createNodeHost(options = {}) {
   /** @type {Map<string, { mtime: number, analysis: Analysis }>} */
   const cache = new Map();
   /** @type {WeakMap<Analysis, string>} */
@@ -38,7 +38,7 @@ export function createNodeHost() {
     if (hit && hit.mtime === mtime) return hit.analysis;
     let text;
     try { text = readFileSync(file, 'utf8'); } catch { return null; }
-    const analysis = analyze(text);
+    const analysis = analyze(text, options);
     cache.set(file, { mtime, analysis });
     fileOf.set(analysis, file);
     return analysis;
@@ -62,14 +62,14 @@ export function createNodeHost() {
 
 /**
  * Type-check a Krasl file (and what it imports) on disk.
- * @param {string} file @param {{ mode?: import('./index.js').CheckMode, host?: import('./node.js').NodeHost, source?: string }} [options]
+ * @param {string} file @param {{ mode?: import('./index.js').CheckMode, host?: import('./node.js').NodeHost, source?: string, languageRegistry?: import('../language.js').LanguageRegistry }} [options]
  * @returns {import('./index.js').TypeDiagnostic[]}
  */
 export function checkFile(file, options = {}) {
   const { mode = 'basic' } = options;
-  const host = options.host ?? createNodeHost();
+  const host = options.host ?? createNodeHost(options);
   const path = normalize(resolvePath(file));
-  const a = options.source !== undefined ? analyze(options.source) : host.analyzeFile(path);
+  const a = options.source !== undefined ? analyze(options.source, options) : host.analyzeFile(path);
   if (!a) throw new Error(`cannot read ${file}`);
   host.register(a, path);
   const prev = getInferHost();

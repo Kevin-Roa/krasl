@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runtimePrelude } from '../src/index.js';
+import { runtimePrelude, unpluginFactory } from '../src/index.js';
+import scss from '@krasl/lang-scss';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // temp projects live in the repo's (gitignored) scratch/ folder so they resolve @krasl/* from the workspace
@@ -84,6 +85,24 @@ test('vite: krasl.config.json is discovered from the project root and applied', 
     assert.match(c.entry, /"?pyodideUrl"?:\s*"\/pyodide\/pyodide\.mjs"/);
     const d = await viteBuild(dir, 'main.js', { config: false });
     assert.doesNotMatch(d.entry, /pyodideUrl"?:\s*"\/pyodide/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('vite: language plugins compile on the build host and register their file dependencies', async () => {
+  const source = "let styles = scss'''\n@use 'palette'; p { color: palette.$ink; }\n'''\nprint(styles)";
+  const dir = project({
+    'main.js': "import './app.krasl'\n",
+    'app.krasl': source,
+    '_palette.scss': '$ink: blue;',
+  });
+  try {
+    const result = await viteBuild(dir, 'main.js', { languagePlugins: [scss] });
+    assert.match(result.entry, /color: blue/);
+    assert.doesNotMatch(result.entry, /compileString|sass-embedded/);
+    const watched = [];
+    const plugin = unpluginFactory({ config: false, languagePlugins: [scss] });
+    await plugin.transform.call({ addWatchFile: (file) => watched.push(file) }, source, join(dir, 'app.krasl'));
+    assert.deepEqual(watched, [join(dir, '_palette.scss')]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

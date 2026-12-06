@@ -7,13 +7,13 @@ import { mergeConfig } from './normalize.js';
 let current = null;
 /** @type {string | null} */
 let source = null;
-/** @type {Set<(config: any, file: string | null) => void>} */
+/** @type {Set<(config: any, file: string | null, programmatic: boolean) => void>} */
 const listeners = new Set();
 
 /**
  * Call `fn(config, file)` whenever setConfig() installs a config (`config` is what was passed to
  * it, before normalizing). Used to mirror the config into an off-thread module hooks thread.
- * @param {(config: any, file: string | null) => void} fn
+ * @param {(config: any, file: string | null, programmatic: boolean) => void} fn
  */
 export function onSetConfig(fn) { listeners.add(fn); }
 
@@ -22,10 +22,10 @@ export function onSetConfig(fn) { listeners.add(fn); }
  * @param {import('../config-types.js').KraslConfig} config
  * @param {string | null} [file]
  */
-export function setConfig(config, file = null) {
+export function setConfig(config, file = null, programmatic = file === null) {
   current = mergeConfig(config);
   source = file;
-  for (const fn of listeners) fn(config, file);
+  for (const fn of listeners) fn(config, file, programmatic);
   return current;
 }
 

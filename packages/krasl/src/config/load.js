@@ -55,15 +55,17 @@ function trusted(file, warn) {
  */
 
 const isJsConfig = (file) => /\.(js|mjs|cjs)$/.test(file);
+const requireConfig = createRequire(import.meta.url);
+let configLoadSequence = 0;
 
 /**
  * Locate the config that applies to `cwd`.
  * @param {string} [cwd]
- * @param {{ configFile?: string | false, allowJs?: boolean, warn?: (msg: string) => void }} [opts]
+ * @param {{ configFile?: string | false, allowJs?: boolean, stopAt?: string, useEnv?: boolean, warn?: (msg: string) => void }} [opts]
  * @returns {{ file: string, key?: 'krasl' } | null}  `key` is set for package.json configs
  */
-export function findConfigFile(cwd = process.cwd(), { configFile, allowJs = true, warn = warnDefault } = {}) {
-  const env = process.env.KRASL_CONFIG;
+export function findConfigFile(cwd = process.cwd(), { configFile, allowJs = true, stopAt, useEnv = true, warn = warnDefault } = {}) {
+  const env = useEnv ? process.env.KRASL_CONFIG : undefined;
   const explicit = configFile ?? (env && !OFF.test(env) ? env : undefined);
   if (configFile === false || (configFile === undefined && env && OFF.test(env))) return null;
   if (explicit) {
@@ -86,7 +88,7 @@ export function findConfigFile(cwd = process.cwd(), { configFile, allowJs = true
     const pkg = join(dir, 'package.json');
     const hasPkg = existsSync(pkg);
     if (hasPkg && readPackageKey(pkg) && trusted(pkg, warn)) return { file: pkg, key: 'krasl' };
-    if (hasPkg || existsSync(join(dir, '.git'))) return null; // project boundary
+    if (dir === stopAt || hasPkg || existsSync(join(dir, '.git'))) return null; // project boundary
     const up = dirname(dir);
     if (up === dir) return null;
     dir = up;
@@ -130,7 +132,11 @@ export async function loadConfig({ cwd = process.cwd(), configFile, allowJs, war
     let raw;
     if (key) raw = readPackageKey(file) || {};
     else if (file.endsWith('.json')) raw = JSON.parse(readFileSync(file, 'utf8'));
-    else raw = await settle(await import(pathToFileURL(file).href + `?t=${Date.now()}`), file);
+    else {
+      // Reload the config itself in both module systems. ESM query strings alone leave CJS cached.
+      delete requireConfig.cache[requireConfig.resolve(file)];
+      raw = await settle(await import(pathToFileURL(file).href + `?load=${++configLoadSequence}`), file);
+    }
     return { config: normalizeConfig(raw), file };
   } catch (/** @type {any} */ e) {
     if (e && e.name === 'KraslConfigError') throw e;
@@ -152,7 +158,7 @@ export function loadConfigSync({ cwd = process.cwd(), configFile, allowJs, warn 
     let raw;
     if (key) raw = readPackageKey(file) || {};
     else if (file.endsWith('.json')) raw = JSON.parse(readFileSync(file, 'utf8'));
-    else raw = settleSync(createRequire(import.meta.url)(file), file);
+    else raw = settleSync(requireConfig(file), file);
     return { config: normalizeConfig(raw), file };
   } catch (/** @type {any} */ e) {
     if (e && e.name === 'KraslConfigError') throw e;

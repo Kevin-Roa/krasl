@@ -8,13 +8,26 @@
 //   </script>
 //
 // or programmatically:  import { run } from './krasl.browser.js'; await run(source)
-import { compile as compileCore, parse } from './compiler/compile.js';
+import { compile as compileCore, compileAsync as compileCoreAsync, parse } from './compiler/compile.js';
+import { registryFor } from './language.js';
 import * as runtime from './runtime/browser.js';
 
 globalThis.__krasl_runtime = runtime;
 
 export { parse, runtime };
-export const { configure, setOutput, ready, preload } = runtime;
+export const { setOutput, ready, preload } = runtime;
+
+let languageRegistry;
+let compiled = new Map(); // url -> blob url within the current compiler configuration
+/** @param {import('./browser.js').BrowserRuntimeOptions} [opts] */
+export function configure({ languagePlugins, ...opts } = {}) {
+  if (languagePlugins !== undefined) {
+    const registry = registryFor(languagePlugins);
+    if (registry !== languageRegistry) compiled = new Map();
+    languageRegistry = registry;
+  }
+  return runtime.configure(opts);
+}
 
 // TypeScript/JSX transform for ts, tsx and jsx blocks: sucrase, fetched (as a separate chunk) only
 // when a program contains such blocks. `configure({ languages: { typescript: { transform } } })`
@@ -51,21 +64,26 @@ function needsTs(ast) {
 export function compile(src, opts = {}) {
   const t = tsSetting();
   if (t === 'sucrase' && !sucrase && opts.tsTransform === undefined) {
-    const ast = opts.ast || parse(src, opts.file || '<krasl>');
+    const ast = opts.ast || parse(src, opts.file || '<krasl>', { languageRegistry, ...opts });
     if (needsTs(ast)) throw new Error('krasl: this program has ts/tsx/jsx blocks and the TypeScript transform is loaded on demand: use `await compileAsync(...)` (or `await loadTsTransform()` once before compile)');
     opts = { ...opts, ast };
   }
-  return compileCore(src, { disabledLangs: runtime.config.disabled, tsTransform: t === 'sucrase' ? sucrase : t, ...opts });
+  return compileCore(src, browserCompileOptions(opts));
 }
 
 /** Compile Krasl source, loading the TypeScript/JSX transform on demand. */
 export async function compileAsync(src, opts = {}) {
-  const ast = opts.ast || parse(src, opts.file || '<krasl>');
-  if (tsSetting() === 'sucrase' && needsTs(ast)) await loadTsTransform();
-  return compile(src, { ...opts, ast });
+  const options = browserCompileOptions(opts);
+  const ast = opts.ast || parse(src, opts.file || '<krasl>', options);
+  if (opts.tsTransform === undefined && tsSetting() === 'sucrase' && needsTs(ast)) options.tsTransform = await loadTsTransform();
+  return compileCoreAsync(src, { ...options, ast });
 }
 
-const compiled = new Map(); // url -> blob url
+/** @returns {import('./compiler/index.js').CompileOptions} */
+function browserCompileOptions(opts) {
+  const t = tsSetting();
+  return { disabledLangs: runtime.config.disabled, tsTransform: t === 'sucrase' ? sucrase : t, languageRegistry, ...opts, host: 'browser', target: 'browser' };
+}
 
 function collectKraslImports(ast) {
   const out = [];
@@ -85,15 +103,20 @@ function normalizeKraslSpec(spec) {
 
 /** Compile Krasl source (and, recursively, the .krasl modules it uses) to a JS module URL. */
 export async function compileToUrl(src, url = (typeof location !== 'undefined' ? location.href : 'file:///main.krasl')) {
-  const ast = parse(src, url);
+  return compileModuleUrl(src, url, languageRegistry, compiled);
+}
+
+async function compileModuleUrl(src, url, registry, cache) {
+  const ast = parse(src, url, { languageRegistry: registry });
   const deps = new Map();
   for (const spec of collectKraslImports(ast)) {
     const norm = normalizeKraslSpec(spec);
     const depUrl = new URL(norm, url).href;
-    deps.set(norm, await loadUrl(depUrl));
+    deps.set(norm, await loadUrl(depUrl, registry, cache));
   }
   const { code } = await compileAsync(src, {
     ast,
+    languageRegistry: registry,
     file: url,
     moduleUrl: url,
     runtimeGlobal: true,
@@ -109,12 +132,12 @@ export async function compileToUrl(src, url = (typeof location !== 'undefined' ?
   return URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
 }
 
-async function loadUrl(url) {
-  if (compiled.has(url)) return compiled.get(url);
+async function loadUrl(url, registry, cache) {
+  if (cache.has(url)) return cache.get(url);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`krasl: cannot load ${url} (HTTP ${res.status})`);
-  const blobUrl = await compileToUrl(await res.text(), url);
-  compiled.set(url, blobUrl);
+  const blobUrl = await compileModuleUrl(await res.text(), url, registry, cache);
+  cache.set(url, blobUrl);
   return blobUrl;
 }
 
@@ -127,7 +150,7 @@ export async function run(src, url) {
 /** Fetch and run a .krasl file. */
 export async function runUrl(url) {
   const abs = new URL(url, typeof location !== 'undefined' ? location.href : undefined).href;
-  return import(/* @vite-ignore */ await loadUrl(abs));
+  return import(/* @vite-ignore */ await loadUrl(abs, languageRegistry, compiled));
 }
 
 // Auto-run <script type="text/krasl"> tags (in document order)

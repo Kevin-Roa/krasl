@@ -5,8 +5,9 @@
 //   await runFile('./app.krasl');
 //   import './other.krasl'   // after `import '@krasl/krasl/register'`
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { compile } from './compiler/index.js';
+import { compileAsync } from './compiler/index.js';
 import { register } from './register.js';
 import { RUNTIME_URL } from './loader.js';
 import * as runtime from './runtime/node.js';
@@ -14,7 +15,7 @@ import { getConfig, setConfig, configSource } from './config/state.js';
 import { compileOptions, mergeConfig } from './config/normalize.js';
 import { loadConfig as loadConfigFile } from './config/load.js';
 
-export { compile, parse, KraslSyntaxError } from './compiler/index.js';
+export { compile, compileAsync, parse, KraslSyntaxError } from './compiler/index.js';
 export { register, runtime };
 export { defineConfig } from './config.js';
 export { normalizeConfig, mergeConfig } from './config/normalize.js';
@@ -37,7 +38,7 @@ export async function loadConfig({ cwd, configFile, apply = true } = {}) {
  * @param {import('./config-types.js').KraslConfig} config
  */
 export function configure(config) {
-  return setConfig(mergeConfig(getConfig(), config), configSource());
+  return setConfig(mergeConfig(getConfig(), config), configSource(), config.languagePlugins !== undefined);
 }
 
 /**
@@ -49,7 +50,15 @@ export function configure(config) {
 export async function run(src, { file = resolve('<eval>.krasl') } = {}) {
   register();
   const url = pathToFileURL(file).href;
-  const { code } = compile(src, { ...compileOptions(getConfig()), file, runtimeUrl: RUNTIME_URL, moduleUrl: url, sourceMap: 'inline', sourceUrl: url });
+  const { code } = await compileAsync(src, {
+    ...compileOptions(getConfig()), file, runtimeUrl: RUNTIME_URL, moduleUrl: url, sourceMap: 'inline', sourceUrl: url,
+    resolvePluginImport(specifier) {
+      if (/^(?:[a-z][\w+.-]*:)/i.test(specifier)) return specifier;
+      if (/^\.{1,2}\//.test(specifier)) return new URL(specifier, url).href;
+      const resolved = createRequire(url).resolve(specifier);
+      return resolved === specifier ? specifier : pathToFileURL(resolved).href;
+    },
+  });
   return import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 }
 

@@ -73,6 +73,10 @@ Forwarding only works when the other language's extension handles documents with
 - The built-in TypeScript/JavaScript support does, at least for syntax-level and in-file completions.
 - Some extensions (for example Pylance) only serve `file:` documents, so inside a `py` block you may only get Krasl names.
 
+### Language plugin embeds
+
+In a trusted workspace, the extension discovers plugins from the nearest Krasl config, offers snippets for their IDs and aliases, and reports their compiler diagnostics. Saving the config refreshes the active plugins. Each embed can forward requests as its own virtual document without changing whitespace. Plugin authors can specify the target VS Code language with `editor: { languageId: 'jsonc', extension: '.jsonc' }` in the plugin descriptor. In Restricted Mode, built-in format highlighting and forwarding remain available. See the [editor guide](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/editor.md#language-plugin-embeds).
+
 ### Highlighting
 
 - **String interpolation.** In `"…{expr}…"` and `"""…{expr}…"""`, the expression is highlighted as Krasl code: braces, nested strings and inline foreign code such as `"{js`new Date().getFullYear()`}"`. Format specs like `{price:.2f}` and `{n:>8}` get their own scope. `\{` is a literal brace. `'…'`, `'''…'''` and `` `raw` `` strings never interpolate.

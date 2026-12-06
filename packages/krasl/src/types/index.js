@@ -35,7 +35,7 @@ export { jsGlobal, jsGlobalNames, jsType, jsMembers, splitSig, splitTop } from '
  */
 export function checkSource(src, options = {}) {
   const { file = '<krasl>', mode = 'basic', host } = options;
-  const a = analyze(src);
+  const a = analyze(src, options);
   const prev = getInferHost();
   if (host) setInferHost(host.forFile ? host.forFile(a, file) : host);
   try {

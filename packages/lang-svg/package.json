@@ -1,0 +1,26 @@
+{
+  "name": "@krasl/lang-svg",
+  "version": "0.1.0",
+  "description": "Validate embedded SVG fragments",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "saxes": "^6.0.0"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

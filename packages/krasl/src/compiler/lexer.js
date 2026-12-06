@@ -2,12 +2,8 @@
 // "foreign" mode when it encounters embedded Python / R / Lua / JS / TS code.
 import { LANG_ALIASES, findBlockEnd, bracketDepth, dedent, scanForeign } from './foreign.js';
 
-export const KEYWORDS = new Set([
-  'let', 'var', 'fn', 'return', 'if', 'elif', 'else', 'match', 'for', 'in', 'while', 'loop',
-  'break', 'continue', 'try', 'catch', 'finally', 'throw', 'class', 'extends', 'self', 'super',
-  'use', 'export', 'as', 'async', 'await', 'and', 'or', 'not', 'is', 'true', 'false', 'nil',
-  'new', 'do', 'yield', 'static', 'defer',
-]);
+import { KEYWORDS } from './syntax-names.js';
+export { KEYWORDS } from './syntax-names.js';
 
 const OPERATORS = [
   '...', '..=', '**=', '//=', '??=', '!==', '===',
@@ -24,12 +20,22 @@ export class KraslSyntaxError extends Error {
     }
     super(`${file || '<krasl>'}:${line}:${col}: ${message}${frame}`);
     this.name = 'KraslSyntaxError';
+    /** @type {string | undefined} */
+    this.code = undefined;
     this.file = file; this.line = line; this.col = col;
   }
 }
 
 const isIdStart = (c) => c !== undefined && /[A-Za-z_À-￿]/.test(c);
 const isIdChar = (c) => c !== undefined && /[A-Za-z0-9_À-￿]/.test(c);
+
+const EMBED_OPEN = /('''|""")[ \t]*\n/y;
+
+function embedEnd(src, delimiter, bodyStart) {
+  const close = new RegExp(`^[ \\t]*${delimiter}[ \\t]*(?=\\n|$)`, 'gm');
+  close.lastIndex = bodyStart;
+  return close.exec(src);
+}
 
 export class Lexer {
   constructor(src, file) {
@@ -41,6 +47,7 @@ export class Lexer {
     this.prevType = null; // type/value of previous token, for context decisions
     this.prevValue = null;
     this.noForeignBlock = false; // set by the parser in condition contexts
+    this.allowUnterminatedEmbeds = false;
     if (this.src.startsWith('#!')) { while (this.pos < this.src.length && this.src[this.pos] !== '\n') this.pos++; }
   }
 
@@ -108,6 +115,11 @@ export class Lexer {
       while (isIdChar(s[j])) j++;
       const word = s.slice(this.pos, j);
       const afterDot = this.prevType === 'op' && (this.prevValue === '.' || this.prevValue === '?.');
+      if (!afterDot && (s[j] === "'" || s[j] === '"')) {
+        EMBED_OPEN.lastIndex = j;
+        const open = EMBED_OPEN.exec(s);
+        if (open) return this.lexLanguageEmbed(word, start, open[1], j + open[0].length);
+      }
       if (!afterDot && LANG_ALIASES[word] && s[j] !== ':' ) {
         const f = this.tryForeign(word, j, start);
         if (f) return f;
@@ -138,6 +150,17 @@ export class Lexer {
       }
     }
     throw this.error(`unexpected character '${c}'`);
+  }
+
+  lexLanguageEmbed(tag, start, delimiter, bodyStart) {
+    const match = embedEnd(this.src, delimiter, bodyStart);
+    if (!match && !this.allowUnterminatedEmbeds) throw this.error(`unterminated ${tag} embed (expected closing triple quotes on their own line)`, start);
+    this.pos = match ? match.index + match[0].length : this.src.length;
+    return this.mk('languageEmbed', {
+      tag,
+      source: this.src.slice(bodyStart, match?.index),
+      sourceLine: this.loc(bodyStart).line,
+    }, start);
   }
 
   lexNumber(start) {
@@ -213,7 +236,19 @@ export class Lexer {
         let depth = 1, j = this.pos + 1;
         while (j < s.length && depth > 0) {
           const d = s[j];
-          if (d === '"' || d === "'") { const qq = d; j++; while (j < s.length && s[j] !== qq) { if (s[j] === '\\') j++; j++; } }
+          if (d === '"' || d === "'") {
+            if (isIdChar(s[j - 1])) {
+              EMBED_OPEN.lastIndex = j;
+              const open = EMBED_OPEN.exec(s);
+              if (open) {
+                const match = embedEnd(s, open[1], j + open[0].length);
+                if (!match) throw this.error('unterminated language embed in interpolation', j);
+                j = match.index + match[0].length;
+                continue;
+              }
+            }
+            const qq = d; j++; while (j < s.length && s[j] !== qq) { if (s[j] === '\\') j++; j++; }
+          }
           else if (d === '{') depth++;
           else if (d === '}') depth--;
           j++;

@@ -88,6 +88,7 @@ repo.statements = {
     { include: '#foreign-blocks' },
     { include: '#foreign-lines' },
     { include: '#foreign-inline' },
+    { include: '#language-embeds' },
     { include: '#strings' },
     { include: '#use' },
     { include: '#type-declarations' },
@@ -158,6 +159,31 @@ for (const f of FOREIGN) {
     patterns: [{ name: 'constant.character.escape.backtick.krasl', match: '\\\\`' }, ...jsxStart, { include: f.scope }],
   });
 }
+
+// Language packages use tag''' (or tag""") as a raw, compiler-processed expression.
+const embedNames = new Set(['css', 'scss', 'html', 'json', 'yaml', 'toml', 'markdown', 'xml']);
+const embedGrammars = STRING_TAGS.filter(({ tags }) => embedNames.has(tags[0])).map((entry) =>
+  entry.tags[0] === 'xml' ? { ...entry, tags: ['svg'] } : entry);
+embedGrammars.push({ tags: ['mdx'], scope: 'text.html.markdown', id: 'markdown' });
+repo['language-embeds'] = {
+  patterns: [
+    ...embedGrammars.map(({ tags, scope, id }) => ({
+      begin: `${TAG_BEFORE}\\b(${alt(tags)})('''|""")[ \\t]*$`,
+      end: '^[ \\t]*(\\2)[ \\t]*$',
+      beginCaptures: { 1: tagCapture, 2: { name: 'punctuation.section.embedded.begin.krasl' } },
+      endCaptures: { 1: { name: 'punctuation.section.embedded.end.krasl' } },
+      contentName: `meta.embedded.block.${id}`,
+      patterns: [{ include: scope }],
+    })),
+    {
+      begin: `${TAG_BEFORE}\\b([a-z][a-z0-9_]*)(\x27\x27\x27|""")[ \\t]*$`,
+      end: '^[ \\t]*(\\2)[ \\t]*$',
+      beginCaptures: { 1: tagCapture, 2: { name: 'punctuation.section.embedded.begin.krasl' } },
+      endCaptures: { 1: { name: 'punctuation.section.embedded.end.krasl' } },
+      contentName: 'meta.embedded.block.krasl-plugin',
+    },
+  ],
+};
 
 // ---- use / declarations / keywords ----------------------------------------
 repo.use = {

@@ -1,5 +1,6 @@
 // Types for `@krasl/krasl/compiler` (src/compiler/index.js).
 import type { LanguagesConfig, TsTransform } from '../config-types.js';
+import type { LanguageRegistry } from '../language.js';
 
 export interface CompileOptions {
   /** File name used in error messages and the source map. Default: `'<krasl>'`. */
@@ -27,6 +28,9 @@ export interface CompileOptions {
   resolveImport?: (spec: string, lang: string) => string;
   /** A program already parsed with `parse()` (skips parsing `src` again). */
   ast?: unknown;
+  languageRegistry?: LanguageRegistry;
+  target?: 'node' | 'browser';
+  host?: 'node' | 'browser';
   [key: string]: unknown;
 }
 
@@ -37,6 +41,10 @@ export interface CompileResult {
   lineMap: number[];
   /** Foreign languages the module uses (`py`, `r`, `lua`, `js`, `ts`). */
   langs: string[];
+  /** Canonical IDs of opt-in language plugins used by this module. */
+  plugins: string[];
+  /** Files the transforms read while compiling this module. */
+  dependencies: string[];
 }
 
 export declare class KraslSyntaxError extends Error {
@@ -44,12 +52,15 @@ export declare class KraslSyntaxError extends Error {
   file: string;
   line: number;
   col: number;
+  code?: string;
 }
 
 /** Compile Krasl source to a JavaScript ES module. */
 export declare function compile(src: string, options?: CompileOptions): CompileResult;
+/** Compile after loading the language transforms used by the program. */
+export declare function compileAsync(src: string, options?: CompileOptions): Promise<CompileResult>;
 /** Parse Krasl source to its AST. Throws a `KraslSyntaxError`. */
-export declare function parse(src: string, file?: string): unknown;
+export declare function parse(src: string, file?: string, options?: { languageRegistry?: LanguageRegistry }): unknown;
 /**
  * Collect the foreign languages a parsed program uses. Throws a `KraslSyntaxError` when it uses a
  * disabled language, or ts/tsx/jsx code without a TS transform.

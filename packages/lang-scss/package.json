@@ -1,0 +1,27 @@
+{
+  "name": "@krasl/lang-scss",
+  "version": "0.1.0",
+  "description": "Compile embedded SCSS to CSS",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "browser": "./src/browser.js",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "sass": "^1.108.2"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "license": "MIT"
+}

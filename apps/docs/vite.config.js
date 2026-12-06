@@ -60,5 +60,20 @@ export const images = { ${entries.join(', ')} };`;
 export default defineConfig({
   base: './',
   plugins: [krasl(), exampleOutputs()],
+  optimizeDeps: {
+    // Pre-optimize dependencies behind the playground's lazy compiler and format imports.
+    // Discovering them after the page loads can make Vite reload while a program is running.
+    include: [
+      '@krasl/krasl > @krasl/lang-jsx > sucrase',
+      '@krasl/krasl > wasmoon',
+      '@krasl/lang-css > css-tree',
+      '@krasl/lang-html > parse5',
+      '@krasl/lang-json > jsonc-parser',
+      '@krasl/lang-md > markdown-it',
+      '@krasl/lang-svg > saxes',
+      '@krasl/lang-toml > smol-toml',
+      '@krasl/lang-yaml > yaml',
+    ],
+  },
   server: { fs: { allow: [repo] } },
 });

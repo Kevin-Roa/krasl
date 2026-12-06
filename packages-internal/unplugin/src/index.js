@@ -16,7 +16,7 @@
 import { createUnplugin } from 'unplugin';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve, isAbsolute, relative } from 'node:path';
-import { compile } from '@krasl/krasl/compiler';
+import { compileAsync } from '@krasl/krasl/compiler';
 import { loadConfig, mergeConfig, compileOptions, browserRuntimeOptions, nodeRuntimeOptions, eagerLanguages } from '@krasl/krasl/config';
 
 const RAW = '?krasl-raw';
@@ -76,7 +76,7 @@ export const unpluginFactory = (options = {}, meta = /** @type {import('unplugin
   let projectRoot = process.cwd(); // some bundlers (Farm) report importers relative to their root
   /** @type {Promise<{ config: import('@krasl/krasl/config').NormalizedConfig, file: string | null }> | null} */
   let configPromise = null;
-  const pluginConfig = { languages: options.languages, npmCdn: options.npmCdn };
+  const pluginConfig = { languages: options.languages, npmCdn: options.npmCdn, languagePlugins: options.languagePlugins };
   // krasl.config.* (unless `config: false`) < plugin options; loaded once per build
   // Absolute paths of the foreign files that compiled .krasl modules embed (`use lua "./x.lua"`).
   // Only these may be resolved / loaded as `?krasl-raw`: anything else would let a dev server
@@ -168,9 +168,10 @@ export const unpluginFactory = (options = {}, meta = /** @type {import('unplugin
       const { config, file: configFile } = await getConfig();
       if (configFile && this && typeof this.addWatchFile === 'function') this.addWatchFile(configFile);
       try {
-        let { code, map } = compile(src, {
+        let { code, map, dependencies } = await compileAsync(src, {
           ...compileOptions(config),
           file,
+          target,
           sourceUrl: file,
           runtimeUrl: options.runtime || (browser ? BROWSER_RUNTIME : NODE_RUNTIME),
           asyncLangs: browser ? ['r'] : [],
@@ -182,6 +183,7 @@ export const unpluginFactory = (options = {}, meta = /** @type {import('unplugin
             return abs.replace(/\\/g, '/') + RAW;
           },
         });
+        for (const dependency of dependencies) this?.addWatchFile?.(dependency);
         // keep absolute paths out of shipped source maps: bundlers resolve relative `sources` of a
         // transform's map against the module's own directory, so the file name is all that is needed
         if (map && Array.isArray(map.sources)) {

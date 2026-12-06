@@ -38,6 +38,7 @@ export function tokenize(src, base = 0) {
   let lx;
   try {
     lx = new Lexer(src, '<krasl>');
+    lx.allowUnterminatedEmbeds = true;
   } catch {
     return [{ t: 'eof', v: null, s: base + src.length, e: base + src.length, line: 0, col: 0 }];
   }
@@ -612,6 +613,11 @@ class Builder {
         break;
       case 'foreign': this.foreign(t, this.atStmtStart(this.i)); this.i++; return;
       case 'tmpl': this.template(t); this.strings.push([t.s, t.e]); this.i++; return;
+      case 'languageEmbed': {
+        const start = this.src.indexOf('\n', t.s) + 1;
+        this.regions.push({ lang: t.v.tag, tag: t.v.tag, jsx: false, mode: 'plugin', start, end: start + t.v.source.length, tokStart: t.s, tokEnd: t.e });
+        this.strings.push([t.s, t.e]); this.i++; return;
+      }
       case 'str': this.strings.push([t.s, t.e]); this.i++; return;
     }
     this.i++;
@@ -1259,6 +1265,7 @@ class Builder {
     // Krasl names read by embedded foreign code
     if (!this.isSub) {
       for (const r of this.regions) {
+        if (r.mode === 'plugin') continue;
         const code = this.src.slice(r.start, r.end);
         let free;
         let ftoks;
@@ -1453,7 +1460,8 @@ export function resolveType(a, name, off) {
   return resolveFrom(a.root, name, off, true) ?? undefined;
 }
 
-export function analyze(text) {
+/** @param {string} text @param {{ languageRegistry?: import('../language.js').LanguageRegistry }} [options] */
+export function analyze(text, { languageRegistry } = {}) {
   const src = text.replace(/\r\n/g, '\n');
   const b = new Builder(src);
   b.run();
@@ -1471,7 +1479,7 @@ export function analyze(text) {
     list.push(r);
   }
   return {
-    src, lineStarts, tokens: b.tokens, root: b.root, symbols: b.symbols, regions: b.regions, strings: b.strings, interps: b.interps,
+    src, languageRegistry, lineStarts, tokens: b.tokens, root: b.root, symbols: b.symbols, regions: b.regions, strings: b.strings, interps: b.interps,
     refs: b.refs, members: b.members, calls: b.calls, refsBySym, comments: b.commentList, annotations: b.annotations,
   };
 }
@@ -1549,7 +1557,10 @@ export function resolve(a, name, off) {
 export function regionAt(a, off) {
   // innermost (regions inside interpolations are pushed after their string)
   let best;
-  for (const r of a.regions) if (r.start <= off && off <= r.end && (!best || r.end - r.start < best.end - best.start)) best = r;
+  for (const r of a.regions) {
+    if (r.mode === 'plugin' && off === r.end && r.end < r.tokEnd) continue;
+    if (r.start <= off && off <= r.end && (!best || r.end - r.start < best.end - best.start)) best = r;
+  }
   return best;
 }
 

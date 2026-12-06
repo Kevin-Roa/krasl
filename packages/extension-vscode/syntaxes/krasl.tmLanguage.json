@@ -37,6 +37,9 @@
           "include": "#foreign-inline"
         },
         {
+          "include": "#language-embeds"
+        },
+        {
           "include": "#strings"
         },
         {
@@ -823,6 +826,235 @@
         },
         {
           "include": "source.tsx"
+        }
+      ]
+    },
+    "language-embeds": {
+      "patterns": [
+        {
+          "begin": "(?<![.\\w$])\\b(html)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.html",
+          "patterns": [
+            {
+              "include": "text.html.basic"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(css)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.css",
+          "patterns": [
+            {
+              "include": "source.css"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(scss)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.scss",
+          "patterns": [
+            {
+              "include": "source.css.scss"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(json)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.json",
+          "patterns": [
+            {
+              "include": "source.json"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(yaml|yml)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.yaml",
+          "patterns": [
+            {
+              "include": "source.yaml"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(toml)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.toml",
+          "patterns": [
+            {
+              "include": "source.toml"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(svg)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.xml",
+          "patterns": [
+            {
+              "include": "text.xml"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(markdown|md)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.markdown",
+          "patterns": [
+            {
+              "include": "text.html.markdown"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b(mdx)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.markdown",
+          "patterns": [
+            {
+              "include": "text.html.markdown"
+            }
+          ]
+        },
+        {
+          "begin": "(?<![.\\w$])\\b([a-z][a-z0-9_]*)('''|\"\"\")[ \\t]*$",
+          "end": "^[ \\t]*(\\2)[ \\t]*$",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.language.krasl"
+            },
+            "2": {
+              "name": "punctuation.section.embedded.begin.krasl"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.end.krasl"
+            }
+          },
+          "contentName": "meta.embedded.block.krasl-plugin"
         }
       ]
     },

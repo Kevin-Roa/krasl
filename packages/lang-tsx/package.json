@@ -1,0 +1,23 @@
+{
+  "name": "@krasl/lang-tsx",
+  "version": "0.1.0",
+  "description": "Scan and transform TSX in Krasl",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@krasl/lang-jsx": "^0.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

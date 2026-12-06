@@ -1,4 +1,5 @@
 import type { KraslConfig, LanguagesConfig } from './config-types.js';
+import type { CompileOptions } from './compiler/index.js';
 
 export * from './config-types.js';
 
@@ -25,7 +26,7 @@ export declare const DEFAULTS: {
 export declare function loadConfig(options?: { cwd?: string; configFile?: string | false; /** false: never run a discovered krasl.config.{js,mjs,cjs} (explicit configFile still loads) */ allowJs?: boolean; warn?: (message: string) => void }): Promise<{ config: NormalizedConfig; file: string | null }>;
 
 /** `compile()` options derived from a config (`disabledLangs`, `tsTransform`). */
-export declare function compileOptions(config?: KraslConfig | null): { disabledLangs?: string[]; tsTransform?: false | ((code: string, o: { ts: boolean; jsx: boolean }) => string) };
+export declare function compileOptions(config?: KraslConfig | null): Pick<CompileOptions, 'disabledLangs' | 'tsTransform' | 'languageRegistry'>;
 /** Flat options for the browser runtime's `configure()`. */
 export declare function browserRuntimeOptions(config?: KraslConfig | null): Record<string, unknown>;
 /** Flat options for the Node runtime's `configure()`. */

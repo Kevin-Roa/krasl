@@ -2,6 +2,19 @@
 
 Krasl works without any configuration. When you want to control how the foreign languages are compiled, bundled and loaded, write one config file. The CLI, the Node API and every bundler plugin read it the same way.
 
+## Embedded language plugins
+
+Install the package for the format you want, then register its descriptor in a JS config or pass it to a bundler adapter. The formats are compiled when Krasl compiles the containing module.
+
+```js
+// krasl.config.js
+import json from '@krasl/lang-json'
+
+export default { languagePlugins: [json] }
+```
+
+Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`. See [Language plugins](language-plugins.md) for supported formats, browser setup, lazy loading, and the compiler API.
+
 ## Where the config lives
 
 Krasl searches the **working directory and then its parent directories, up to the project root** (bundler plugins start at the bundler's project root). The project root is the first directory that has a `package.json` or a `.git` entry. It is still searched, but nothing above it is, so a config file further up the disk never applies to your project. In each directory the first match wins:

@@ -1,28 +1,49 @@
-# The documentation pages in sidebar order: the markdown in apps/docs/content, imported as raw text.
-# Shared by the docs page and the search index.
-use js "../../content/getting-started.md?raw" as getting_started
-use js "../../content/language.md?raw" as language
-use js "../../content/types.md?raw" as types_doc
-use js "../../content/interop.md?raw" as interop
-use js "../../content/react.md?raw" as react_doc
-use js "../../content/bundlers.md?raw" as bundlers
-use js "../../content/configuration.md?raw" as configuration
-use js "../../content/editor.md?raw" as editor
-use js "../../content/ai-agents.md?raw" as ai_agents
-use js "../../content/architecture.md?raw" as architecture
-use js "../../content/security.md?raw" as security
-use ts "../types.ts" { type DocPage }
+# Navigation metadata is compiled by the YAML plugin. The docs and search share the resulting pages.
+use ts "../types.ts" { type DocPage, type DocPageMeta }
 
-export let PAGES: list[DocPage] = [
-  {slug: "getting-started", title: "Getting started", group: "Introduction", source: getting_started},
-  {slug: "language", title: "Language reference", group: "Krasl", source: language},
-  {slug: "types", title: "Type system", group: "Krasl", source: types_doc},
-  {slug: "interop", title: "Interop", group: "Polyglot", source: interop},
-  {slug: "react", title: "React & JSX", group: "Polyglot", source: react_doc},
-  {slug: "bundlers", title: "Bundlers & browsers", group: "Tooling", source: bundlers},
-  {slug: "configuration", title: "Configuration", group: "Tooling", source: configuration},
-  {slug: "editor", title: "Editor support", group: "Tooling", source: editor},
-  {slug: "ai-agents", title: "AI agents (MCP)", group: "Tooling", source: ai_agents},
-  {slug: "architecture", title: "Architecture", group: "Internals", source: architecture},
-  {slug: "security", title: "Security model", group: "Internals", source: security},
-]
+let CONTENT: dict[str, str] = js { import.meta.glob("../../content/*.md", { query: "?raw", import: "default", eager: true }) }
+
+let NAVIGATION: list[DocPageMeta] = yaml'''
+- slug: getting-started
+  title: Getting started
+  group: Introduction
+- slug: language
+  title: Language reference
+  group: Krasl
+- slug: language-plugins
+  title: Language plugins
+  group: Krasl
+- slug: types
+  title: Type system
+  group: Krasl
+- slug: interop
+  title: Interop
+  group: Polyglot
+- slug: react
+  title: React & JSX
+  group: Polyglot
+- slug: bundlers
+  title: Bundlers & browsers
+  group: Tooling
+- slug: configuration
+  title: Configuration
+  group: Tooling
+- slug: editor
+  title: Editor support
+  group: Tooling
+- slug: ai-agents
+  title: AI agents (MCP)
+  group: Tooling
+- slug: architecture
+  title: Architecture
+  group: Internals
+- slug: security
+  title: Security model
+  group: Internals
+'''
+
+export let PAGES: list[DocPage] = NAVIGATION.map(page => {
+  let source = CONTENT["../../content/{page.slug}.md"]
+  if source == nil { throw "Missing docs page: {page.slug}.md" }
+  {...page, source}
+})

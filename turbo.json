@@ -1,0 +1,71 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "globalDependencies": ["tsconfig.base.json"],
+  "globalEnv": ["NODE_ENV"],
+  "envMode": "loose",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "test": {
+      "dependsOn": ["build", "^build"],
+      "cache": false
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true
+    },
+    "@krasl/krasl#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!src/hosts/sources.js"],
+      "outputs": ["dist/**", "src/hosts/sources.js"]
+    },
+    "@krasl/mcp#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/*.md", "$TURBO_ROOT$/examples/*.krasl"],
+      "outputs": ["docs/**", "examples/**"]
+    },
+    "@krasl/docs#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "cache": false
+    },
+    "@krasl/docs#test": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "@krasl/unplugin#test": {
+      "dependsOn": [
+        "^build",
+        "@krasl/plugin-esbuild#build",
+        "@krasl/plugin-farm#build",
+        "@krasl/plugin-rolldown#build",
+        "@krasl/plugin-rollup#build",
+        "@krasl/plugin-rsbuild#build",
+        "@krasl/plugin-rspack#build",
+        "@krasl/plugin-vite#build",
+        "@krasl/plugin-webpack#build"
+      ],
+      "cache": false
+    },
+    "@krasl/unplugin#typecheck": {
+      "dependsOn": [
+        "^build",
+        "@krasl/plugin-esbuild#build",
+        "@krasl/plugin-farm#build",
+        "@krasl/plugin-rolldown#build",
+        "@krasl/plugin-rollup#build",
+        "@krasl/plugin-rsbuild#build",
+        "@krasl/plugin-rspack#build",
+        "@krasl/plugin-vite#build",
+        "@krasl/plugin-webpack#build"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/plugin-*/src/**"]
+    }
+  }
+}
