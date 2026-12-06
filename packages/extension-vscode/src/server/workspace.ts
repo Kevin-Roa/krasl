@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { type Analysis, type Sym, analyze } from './analyzer';
+import { type Analysis, type Sym, analyze } from '@krasl/krasl/types';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.vscode-test', 'coverage', '.next', '.turbo', '__pycache__', '.venv', 'venv']);
 const MAX_FILES = 5000;

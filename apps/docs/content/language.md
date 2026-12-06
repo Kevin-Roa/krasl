@@ -82,8 +82,10 @@ let {name, age = 30, address: {city}} = person
 var p = 1
 var q = 2
 [p, q] = [q, p]    # destructuring assignment (swap)
-let n: int = 5     # type annotations are optional and checked by humans, not the compiler
+let n: int = 5     # an optional type annotation
 ```
+
+Type annotations are optional. `krasl check` and the editor check them, and the compiler erases them. See the [Type system](types.md) for types, `type` and `interface` declarations, generics and narrowing.
 
 ## Operators
 
@@ -94,13 +96,14 @@ let n: int = 5     # type annotations are optional and checked by humans, not th
 | nil-coalescing | `??` |
 | logical | `or` / `\|\|`, `and` / `&&`, `not` |
 | comparison | `==` `!=` (structural), `===` `!==` (identity), `<` `>` `<=` `>=`, `in`, `not in`, `is`, `is not` |
+| type assertion | `x as T`, `x satisfies T` (checked, then erased; see [Type system](types.md#assertions)) |
 | bitwise | `\|` `^` `&` |
 | range | `..` `..=` |
 | additive | `+` `-` |
 | multiplicative | `*` `/` `//` (floor division) `%` |
 | unary | `-` `+` `!` `~` `await` |
 | power | `**` (right-associative) |
-| postfix | calls `f(x)`, members `a.b`, `a?.b`, index `a[i]`, `a?.[i]`, slices `a[1:3]`, `a[::-1]` |
+| postfix | calls `f(x)`, members `a.b`, `a?.b`, index `a[i]`, `a?.[i]`, slices `a[1:3]`, `a[::-1]`, non-nil assertion `x!` |
 
 - `==` compares structurally: `[1, [2]] == [1, [2]]` is `true`. Values from foreign languages are compared by their own language.
 - `+` adds numbers, concatenates strings and lists, and merges dicts. `"ab" * 3` and `[0] * 4` repeat.
@@ -108,7 +111,7 @@ let n: int = 5     # type annotations are optional and checked by humans, not th
 - Krasl classes can overload operators with `__add__`, `__sub__`, `__mul__`, `__div__`, `__mod__`, `__pow__`, `__neg__` and `__eq__`.
 - Negative indexes count from the end (`xs[-1]`). Slices follow Python rules.
 - `x in c` works on lists, strings, dicts (keys), sets, maps, ranges and foreign containers.
-- `x is T` tests a type: `str`, `num`, `int`, `float`, `bool`, `list`, `dict`, `set`, `fn`, `nil`, any class, or a Python class.
+- `x is T` tests a type: `str`, `num`, `int`, `float`, `bool`, `list`, `dict`, `set`, `fn`, `nil`, any class, or a Python class. The type checker narrows `x` after it.
 - Pipes put the left value in as the first argument, or where `_` stands: `data |> filter(_, x => x > 0)`.
 
 ## Functions
@@ -241,13 +244,14 @@ let d = Dog("Rex")                    # no `new` needed (it still works for JS c
 d is Animal                           # true
 ```
 
-`fn` is optional before a method name. Methods implicitly return their last expression. Classes can extend JavaScript classes, including `Error`.
+`fn` is optional before a method name. Methods implicitly return their last expression. Classes can extend JavaScript classes, including `Error`, and the result of a call (`extends Mixin(Base)`). Brackets after the base class are its type arguments (`extends Box[int]`), so index a value inside parentheses: `extends (bases[0])`.
 
 ## Modules
 
 ```krasl
 use "./geometry" { area, Point }       # another .krasl file (the extension is optional)
 use "./geometry" as geo
+use "./geometry" { type Shape, area }  # a type-only import (erased at runtime)
 use js "lodash" as _                   # npm package (from esm.sh in browsers)
 use js "node:fs" { readFileSync }
 use ts "./types.ts" { parse }

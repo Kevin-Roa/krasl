@@ -82,7 +82,7 @@ function guarded(fn) {
  */
 function formatDiagnostics(diagnostics) {
   return diagnostics.map((d) => {
-    let s = `${d.file}:${d.line ?? '?'}:${d.column ?? '?'}: ${d.severity}: ${d.message}`;
+    let s = `${d.file}:${d.line ?? '?'}:${d.column ?? '?'}: ${d.severity}: ${d.message}${d.code ? ` (${d.code})` : ''}`;
     if (d.frame) s += '\n' + d.frame;
     if (d.hint) s += `\n  hint: ${d.hint}`;
     return s;
@@ -141,13 +141,16 @@ export function createServer(options = {}) {
   // ------------------------------------------------------------ krasl_check
   server.registerTool('krasl_check', {
     title: 'Check Krasl code',
-    description: 'Parse and compile Krasl code without running it. Returns structured diagnostics (message, 1-based line/column, code frame and a fix hint for common mistakes). Use it on every program you write before running it.',
-    inputSchema: sourceShape,
+    description: 'Parse, compile and type-check Krasl code without running it. Returns structured diagnostics (message, 1-based line/column, code frame and a fix hint for common mistakes; type errors carry a `code`). Use it on every program you write before running it.',
+    inputSchema: {
+      ...sourceShape,
+      type_check: z.enum(['off', 'basic', 'strict']).optional().describe('Type checking: basic (default) reports what is certainly wrong, strict also undeclared names and possibly-nil values, off only checks syntax.'),
+    },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   }, guarded(async (args) => {
     const { source, file } = await loadSource(args);
-    const r = checkSource(source, file);
-    const text = r.ok ? `${basename(file)}: ok (no syntax or compile errors)` : formatDiagnostics(r.diagnostics);
+    const r = checkSource(source, file, { typeCheck: args.type_check });
+    const text = r.ok && !r.diagnostics.length ? `${basename(file)}: ok (no syntax, compile or type errors)` : formatDiagnostics(r.diagnostics);
     return result(text, { ok: r.ok, diagnostics: r.diagnostics });
   }));
 
@@ -367,7 +370,7 @@ export function createServer(options = {}) {
     },
   }, ({ source, error }) => {
     const check = checkSource(source);
-    const diag = check.ok ? 'krasl_check reports no syntax or compile errors.' : `krasl_check reports:\n${formatDiagnostics(check.diagnostics)}`;
+    const diag = check.ok ? 'krasl_check reports no syntax, compile or type errors.' : `krasl_check reports:\n${formatDiagnostics(check.diagnostics)}`;
     const text = [
       PRIMER, '---',
       'Fix this Krasl program. Explain the cause briefly, then give the corrected program in full.',

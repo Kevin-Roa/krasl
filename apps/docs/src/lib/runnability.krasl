@@ -4,6 +4,7 @@
 #     Node's process object, local files next to the program (use py "./helpers.py"), and Python
 #     modules Pyodide lacks (subprocess, multiprocessing, socket).
 # Anything else runs: npm packages come from esm.sh, Python from Pyodide, R from webR, Lua from wasmoon.
+use ts "../types.ts" { type Runnability }
 
 let MARKER = RegExp(`^\s*#\s*playground\s*:\s*(no|off|false|cli)\b[ \t:,(-]*([^)\n]*)`, "im")
 let NODE_BUILTINS = ["fs", "fs/promises", "path", "os", "child_process", "worker_threads", "net", "http", "https",

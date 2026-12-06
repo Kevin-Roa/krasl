@@ -1,16 +1,9 @@
 // Documentation for the Krasl prelude, keywords and language tags (hover, completion, signature help).
 // The authoritative list of builtin names comes from the compiler (krasl-builtins); names missing
 // here still complete, with a generic description.
-import { BUILTIN_NAMES } from 'krasl-builtins';
+import { BUILTIN_NAMES } from '../compiler/builtins-list.js';
 
-export interface BuiltinDoc {
-  /** signature, e.g. `print(...args, sep=" ", end="\n")`; no parens for values */
-  sig: string;
-  doc: string;
-  value?: boolean;
-}
-
-const D: Record<string, [string, string]> = {
+const D = {
   print: ['print(...args, sep=" ", end="\\n")', 'Write the arguments to standard output, separated by `sep` and followed by `end`.'],
   eprint: ['eprint(...args)', 'Like `print`, but writes to standard error.'],
   input: ['input(prompt)', 'Read a line from standard input (Node.js) or show a prompt (browser).'],
@@ -106,7 +99,7 @@ const D: Record<string, [string, string]> = {
 
 const VALUES = new Set(['json', 'polyglot', 'env', 'args', 'pi', 'inf', 'nan']);
 
-export const BUILTINS: Map<string, BuiltinDoc> = new Map();
+export const BUILTINS = new Map();
 for (const name of [...BUILTIN_NAMES].sort()) {
   const d = D[name];
   BUILTINS.set(name, d
@@ -114,7 +107,7 @@ for (const name of [...BUILTIN_NAMES].sort()) {
     : { sig: `${name}(...)`, doc: 'Krasl prelude function.' });
 }
 
-export const KEYWORD_DOCS: Record<string, string> = {
+export const KEYWORD_DOCS = {
   let: 'Declare an immutable binding: `let x = 1`, `let [a, b] = pair`, `let {name} = person`.',
   var: 'Declare a mutable binding: `var count = 0`.',
   fn: 'Declare a function: `fn add(a, b) => a + b`, `fn f(x) { ... }`, or a foreign body `fn mean(xs) py { ... }`.',
@@ -139,7 +132,7 @@ export const KEYWORD_DOCS: Record<string, string> = {
   super: 'The parent class: `super.speak()`.',
   use: 'Import a module: `use "./geo" { area }`, `use js "lodash" as _`, `use py numpy as np`, `use r ggplot2`, `use lua "./util.lua" as util`.',
   export: 'Export a declaration from this module.',
-  as: 'Alias in `use ... as name` and `{ name as other }`.',
+  as: 'Alias in `use ... as name` and `{ name as other }`; a type assertion in an expression: `x as int` (erased at runtime).',
   async: 'Declare an async function.',
   await: 'Wait for a promise (top-level `await` is allowed).',
   and: 'Logical and (also `&&`).',
@@ -156,12 +149,24 @@ export const KEYWORD_DOCS: Record<string, string> = {
   defer: 'Run code when the enclosing function exits: `defer { f.close() }`.',
 };
 
-export const LANGUAGE_TAGS: Record<string, string> = {
+/** Contextual words of the type system (they are ordinary names elsewhere). */
+export const TYPE_KEYWORD_DOCS = {
+  type: 'Declare a type alias: `type Point = {x: num, y: num}`, `type Pair[A, B = A] = [A, B]`.',
+  interface: 'Declare an interface (an object type): `interface Named { name: str, nick?: str }`; it can `extends` others.',
+  implements: 'Declare that a class satisfies interfaces: `class Dog implements Pet { }` (checked, erased at runtime).',
+  satisfies: 'Check a value against a type without changing its inferred type: `let cfg = {port: 80} satisfies Config`.',
+  keyof: 'The union of the keys of an object type: `keyof Point` is `"x" | "y"`.',
+  typeof: 'The type of a value: `typeof origin`.',
+  readonly: 'A property or list that cannot be assigned: `{readonly id: int}`, `readonly list[int]`.',
+  infer: 'Bind a type inside a conditional type: `T extends list[infer E] ? E : T`.',
+};
+
+export const LANGUAGE_TAGS = {
   py: 'Python', python: 'Python', r: 'R', lua: 'Lua', js: 'JavaScript', javascript: 'JavaScript',
   ts: 'TypeScript', typescript: 'TypeScript', jsx: 'JavaScript + JSX', tsx: 'TypeScript + JSX',
 };
 
-export function languageTagDoc(tag: string): string {
+export function languageTagDoc(tag) {
   const name = LANGUAGE_TAGS[tag];
   return `**${tag}** — embed ${name}:\n\n` +
     `- line: \`${tag}> code\`\n- block: \`${tag} { code }\`\n- inline expression: \`${tag}\\\`code\\\`\`\n` +

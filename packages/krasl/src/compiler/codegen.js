@@ -54,6 +54,8 @@ export class CodeGen {
     this.blocks = new Array(this.blockBase).fill(null);
     this.rootScope = this.scope;
     this.repl = !!opts.repl;
+    /** names that only exist as types (erased) @type {Set<string>} */
+    this.typeNames = new Set();
     if (opts.replScope) for (const [k, v] of opts.replScope) this.scope.vars.set(k, { ...v, redeclarable: true });
   }
 
@@ -106,6 +108,12 @@ export class CodeGen {
     }
     const kraslIds = new Set();
     const assigned = new Set();
+    // names that only exist as types (type aliases, interfaces, `use ... { type X }`): erased
+    for (const st of ast.body) {
+      const d = st.type === 'ExportNames' ? null : st;
+      if (d && (d.type === 'TypeAlias' || d.type === 'Interface')) this.typeNames.add(d.name);
+      if (d && d.type === 'Use' && d.names) for (const n of d.names) if (n.typeOnly) this.typeNames.add(n.as);
+    }
     /** @type {Record<string, Set<string>>} */
     const foreignIds = {}; // lang -> Set
     const visit = (n) => {
@@ -114,6 +122,9 @@ export class CodeGen {
       switch (n.type) {
         case 'Ident': kraslIds.add(n.name); break;
         case 'Assign': if (n.target.type === 'Ident') assigned.add(n.target.name); break;
+        // type assertions are erased: `x as T`, `x satisfies T` and `x!` evaluate to `x`
+        case 'As': case 'Satisfies': case 'NonNull': n.type = 'Paren'; break;
+        case 'TypeAlias': case 'Interface': return;
         case 'ForeignStmt': case 'ForeignExpr': {
           const ids = freeIdentifiers(n.lang, n.code);
           (foreignIds[n.lang] ||= new Set());
@@ -241,8 +252,11 @@ export class CodeGen {
       case 'Throw': return this.emit(`throw __k.toError(${this.expr(s.value)});`, line);
       case 'Try': return this.genTry(s, ctx);
       case 'Use': return this.genUse(s, ctx);
+      case 'TypeAlias': case 'Interface': return; // types only
       case 'ExportNames': {
-        const parts = s.names.map((n) => (n.name === n.as ? mangle(n.name) : `${mangle(n.name)} as ${n.as}`));
+        const names = s.names.filter((n) => !this.typeNames?.has(n.name));
+        if (!names.length) return;
+        const parts = names.map((n) => (n.name === n.as ? mangle(n.name) : `${mangle(n.name)} as ${n.as}`));
         return this.emit(`export { ${parts.join(', ')} };`, line);
       }
       case 'Defer': {
@@ -865,6 +879,12 @@ export class CodeGen {
   }
 
   genUse(s, ctx) {
+    if (s.names && s.names.some((n) => n.typeOnly)) {
+      // type-only names are erased; a `use` of nothing but types disappears entirely
+      const names = s.names.filter((n) => !n.typeOnly);
+      if (!names.length && !s.alias) return;
+      s = { ...s, names };
+    }
     const top = this.fnDepth === 0 && this.scope.kind === 'module';
     const lang = s.lang;
     if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') {

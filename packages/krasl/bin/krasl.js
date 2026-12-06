@@ -29,7 +29,9 @@ Usage:
   krasl eval "<code>"                 run a snippet
   krasl compile <file> [-o out.js] [--browser] [--runtime <url>]
                                       compile to a JavaScript ES module
-  krasl check <file>                  syntax-check without running
+  krasl check <file...> [--strict] [--no-types]
+                                      check syntax and types without running
+                                      (exit code 1 on errors; warnings are printed only)
   krasl config                        print the resolved Krasl config and where it came from
   krasl version | help
 
@@ -104,9 +106,30 @@ function compileCmd(argv) {
   } catch (e) { reportError(e); process.exit(1); }
 }
 
-function checkCmd(file) {
-  try { parse(readFileSync(file, 'utf8'), file); compile(readFileSync(file, 'utf8'), { ...compileOptions(getConfig()), file }); console.log(`${file}: ok`); }
-  catch (e) { reportError(e); process.exit(1); }
+async function checkCmd(argv) {
+  const files = argv.filter((a) => !a.startsWith('--'));
+  if (!files.length) die(HELP);
+  const configured = getConfig().typeCheck;
+  const mode = argv.includes('--no-types') ? 'off' : argv.includes('--strict') ? 'strict' : configured || 'basic';
+  const { checkFile, createNodeHost } = mode === 'off' ? { checkFile: null, createNodeHost: null } : await import('../src/types/node.js');
+  const host = createNodeHost ? createNodeHost() : null;
+  let errors = 0, warnings = 0;
+  for (const file of files) {
+    let src;
+    try { src = readFileSync(file, 'utf8'); } catch { die(`krasl check: cannot read ${file}`); }
+    try { parse(src, file); compile(src, { ...compileOptions(getConfig()), file }); }
+    catch (e) { reportError(e); errors++; continue; }
+    if (!checkFile || !host) { console.log(`${file}: ok`); continue; }
+    const diags = checkFile(file, { mode, host, source: src }).filter((d) => d.severity === 'error' || d.severity === 'warning');
+    for (const d of diags) {
+      const color = d.severity === 'error' ? '\x1b[31m' : '\x1b[33m';
+      process.stderr.write(`${file}:${d.line}:${d.column} ${color}${d.severity}\x1b[0m ${d.message} \x1b[2m(${d.code})\x1b[0m\n`);
+      if (d.severity === 'error') errors++; else warnings++;
+    }
+    if (!diags.length) console.log(`${file}: ok`);
+  }
+  if (errors || warnings) process.stderr.write(`${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}\n`);
+  if (errors) process.exit(1);
 }
 
 // ------------------------------------------------------------------ REPL
@@ -208,7 +231,7 @@ switch (cmd) {
   case undefined: case 'repl': await repl(); break;
   case 'run': if (!rest[0]) die(HELP); await runFile(rest[0], rest.slice(1)); break;
   case 'compile': compileCmd(rest); break;
-  case 'check': if (!rest[0]) die(HELP); checkCmd(rest[0]); break;
+  case 'check': if (!rest[0]) die(HELP); await checkCmd(rest); break;
   case 'config': configCmd(); break;
   case 'eval': case '-e': await evalCmd(rest.join(' ')); break;
   case 'version': case '--version': case '-v': console.log(pkg.version); break;

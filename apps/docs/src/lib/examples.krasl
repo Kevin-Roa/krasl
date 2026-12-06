@@ -1,6 +1,7 @@
 # The programs in /examples (source, description, languages, whether they run in the browser).
 # Shared by the example gallery and the search index; outputs are added by the gallery.
 use "./runnability" {runnability}
+use ts "../types.ts" { type Example, type Lang }
 
 let SOURCES: dict[str, str] = js { import.meta.glob("../../../../examples/*.krasl", { query: "?raw", import: "default", eager: true }) }
 

@@ -3,6 +3,7 @@ use js "marked" {Marked}
 use "./highlight" {highlight}
 use "./share" {playground_link}
 use "./runnability" {runnability}
+use ts "../types.ts" { type MarkdownParser, type RenderedDoc, type TocEntry }
 
 let LANG_LABELS: dict[str, str] = {krasl: "krasl", py: "python", python: "python", r: "R", lua: "lua", js: "javascript",
   ts: "typescript", jsx: "jsx", tsx: "tsx", sh: "shell", bash: "shell", json: "json", html: "html", css: "css",

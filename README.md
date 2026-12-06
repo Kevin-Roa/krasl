@@ -28,6 +28,7 @@ let top = xs |> sorted |> reversed |> .slice(0, 3)            # Krasl's own pipe
 ## Why Krasl
 
 - **Its own language.** Clean, expression-oriented syntax: `let`/`var`, `fn`, classes, pattern `match`, pipelines `|>`, comprehensions, ranges, string interpolation with format specs, `defer`, generators, `async`/`await`, destructuring and slices.
+- **Optional static types, like TypeScript.** Annotations, `type` aliases, interfaces, generics, unions and literal types, `keyof` / conditional / mapped types, and flow narrowing, checked by `krasl check` and the editor and erased at runtime. Unannotated code is inferred, and foreign values are `any`. See the [Type system](apps/docs/content/types.md).
 - **Real runtimes.** Python runs on CPython, R on GNU R, Lua on Lua 5.4, and JS/TS on V8. NumPy, pandas, scikit-learn, ggplot2, the tidyverse, npm packages and pure-Lua rocks all work.
 - **Embedding at any level:**
 
@@ -59,7 +60,7 @@ krasl app.krasl [args]          # run a program
 krasl                           # polyglot REPL
 krasl eval 'print(py`2 ** 100`)'
 krasl compile app.krasl -o app.mjs [--browser]   # emit a JavaScript ES module
-krasl check app.krasl           # syntax check
+krasl check app.krasl           # check syntax and types (--strict, --no-types)
 krasl config                    # show the active krasl.config.* settings
 ```
 
@@ -111,7 +112,7 @@ In a plain web page, with no build step:
 
 ## Editor and AI agents
 
-- **VS Code:** the Krasl extension (`krasl.krasl-vscode`) highlights every embedded language and has a language server with diagnostics, completion, hover, go to definition, outline and signature help. See [Editor support](apps/docs/content/editor.md).
+- **VS Code:** the Krasl extension (`krasl.krasl-vscode`) highlights every embedded language and has a language server with type checking, completion, hover, go to definition, outline and signature help. See [Editor support](apps/docs/content/editor.md).
 - **AI agents:** [`@krasl/mcp`](packages/mcp) is an MCP server that lets agents check, compile and run Krasl and search the docs: `claude mcp add krasl -- npx -y @krasl/mcp`. See [AI agents](apps/docs/content/ai-agents.md).
 
 ## Documentation
@@ -120,6 +121,7 @@ The documentation site lives in [`apps/docs`](apps/docs). It's a React app writt
 
 - [Getting started](apps/docs/content/getting-started.md): install, a first program, the CLI.
 - [Language reference](apps/docs/content/language.md): syntax, types, control flow, classes, patterns, modules and the standard library.
+- [Type system](apps/docs/content/types.md): annotations, `type` and `interface`, generics, type operators, narrowing and `krasl check`.
 - [Polyglot interop](apps/docs/content/interop.md): the embedding forms, how values cross, scoping rules, errors, and per-language notes.
 - [React & JSX](apps/docs/content/react.md): components written in Krasl, server rendering.
 - [Bundlers & browsers](apps/docs/content/bundlers.md): the `@krasl/plugin-*` packages, bundle sizes, and plain `<script>` tags.

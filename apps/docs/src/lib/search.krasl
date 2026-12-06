@@ -9,6 +9,7 @@ use "./markdown" {slugify}
 use "./docs_pages" {PAGES}
 use "./examples" {EXAMPLES}
 use "./playground_examples" {EXAMPLES as PLAYGROUND}
+use ts "../types.ts" { type DocPage, type DocSection, type MarkdownToken, type SearchKind, type SearchRecord, type SearchResult, type Segment }
 
 # ------------------------------------------------------------------------------ building the index
 

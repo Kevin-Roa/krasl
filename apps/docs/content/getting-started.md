@@ -66,7 +66,7 @@ krasl app.krasl [args]                        # run a program
 krasl                                         # polyglot REPL
 krasl eval 'print(py`2 ** 100`)'              # run a snippet
 krasl compile app.krasl -o app.mjs            # emit an ES module (add --browser for the web runtime)
-krasl check app.krasl                         # syntax check only
+krasl check app.krasl                         # check syntax and types (--strict, --no-types)
 krasl config                                  # show the active krasl.config.* settings
 ```
 
@@ -90,8 +90,8 @@ await run('print(py`sum(range(10))`)')
 
 ## Editor and AI agents
 
-- **VS Code:** install the [Krasl extension](https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode) (`krasl.krasl-vscode`) for highlighting of every embedded language, live diagnostics, completion, hover, go to definition and an outline. See [Editor support](editor.md).
-- **AI agents:** `@krasl/mcp` lets Claude Code, Cursor and other MCP clients check, run and look up Krasl. See [AI agents](ai-agents.md).
+- **VS Code:** install the [Krasl extension](https://marketplace.visualstudio.com/items?itemName=krasl.krasl-vscode) (`krasl.krasl-vscode`) for highlighting of every embedded language, live type checking, completion, hover, go to definition and an outline. See [Editor support](editor.md).
+- **AI agents:** `@krasl/mcp` lets Claude Code, Cursor and other MCP clients check, type-check, run and look up Krasl. See [AI agents](ai-agents.md).
 
 ## Configuration
 

@@ -5,215 +5,45 @@
 // tokenised with the compiler's own lexer (so strings, interpolation and embedded foreign code
 // are split exactly as the compiler splits them), with error recovery, and a single forgiving
 // pass over the tokens recognises declarations and builds a scope tree.
-import { Lexer, type Token } from 'krasl-lexer';
-import { LANG_ALIASES, definedNames, freeIdentifiers, scanForeign } from '@krasl/krasl/compiler/foreign';
+import { Lexer } from '../compiler/lexer.js';
+import { LANG_ALIASES, definedNames, freeIdentifiers, scanForeign } from '../compiler/foreign.js';
 
-export type SymKind =
-  | 'variable' | 'constant' | 'function' | 'class' | 'method' | 'field' | 'property'
-  | 'parameter' | 'import' | 'foreign';
+/** @typedef {import('./index.js').Analysis} Analysis */
+/** @typedef {import('./index.js').Sym} Sym */
+/** @typedef {import('./index.js').SymKind} SymKind */
+/** @typedef {import('./index.js').Scope} Scope */
+/** @typedef {import('./index.js').Range} Range */
+/** @typedef {import('./index.js').Token} Token */
+/** @typedef {import('./index.js').Param} Param */
+/** @typedef {import('./index.js').PathSeg} PathSeg */
+/** @typedef {import('./index.js').Guard} Guard */
+/** @typedef {{ syms: Sym[], close: number, range: Range }} TypeParamList */
 
-export interface Range { start: number; end: number }
-
-/** Where a destructured name sits inside the value: list index, dict key, or the rest. */
-export type PathSeg = number | string | { rest: true };
-
-export interface Param {
-  name: string;
-  /** source text of the parameter, e.g. `sep = " "` */
-  label: string;
-  /** type annotation text (`a: number[]`) */
-  annotation?: string;
-  /** default value expression */
-  default?: Range;
-  rest?: boolean;
-}
-
-/** An identifier that refers to a declaration (or to nothing we know: sym = null). */
-export interface Ref {
-  name: string;
-  start: number;
-  end: number;
-  sym: Sym | null;
-  /** assignment target (`x = ...`, `x += ...`) */
-  write: boolean;
-  /** `x = <rhs>`: the assigned expression */
-  rhs?: Range;
-  /** inside embedded foreign code */
-  foreign?: boolean;
-}
-
-/** `obj.name` */
-export interface MemberRef {
-  name: string;
-  start: number;
-  end: number;
-  /** offset of the `.` */
-  dot: number;
-  write: boolean;
-  /** start of the receiver chain (`a.b(c)[0]` in `a.b(c)[0].name`) */
-  objStart: number;
-}
-
-export interface CallArg extends Range {
-  /** named argument `name=value` */
-  name?: string;
-  nameStart?: number;
-  spread?: boolean;
-}
-
-export interface Call {
-  /** callee name token (identifier before the paren), if any */
-  name: string | null;
-  calleeStart: number;
-  calleeEnd: number;
-  /** callee is `obj.name` */
-  dotted: boolean;
-  /** start of the receiver chain for dotted callees */
-  objStart: number;
-  /** `f?.(x)` */
-  optional?: boolean;
-  open: number;
-  close: number;
-  args: CallArg[];
-}
-
-export interface Sym {
-  name: string;
-  kind: SymKind;
-  /** offsets of the name */
-  start: number;
-  end: number;
-  /** offsets of the whole declaration */
-  declStart: number;
-  declEnd: number;
-  /** one-line signature shown in hovers and completion details */
-  detail: string;
-  params?: Param[];
-  /** class members / nested declarations, for the outline */
-  children: Sym[];
-  scope: Scope | null;
-  /** functions and classes are visible in their whole scope */
-  hoisted: boolean;
-  exported?: boolean;
-  isStatic?: boolean;
-  /** body scope of a function or class */
-  body?: Scope;
-  /** class: name of the superclass (`extends X`) */
-  superName?: string;
-  /** imports: `use <lang> <spec>` and the imported name (null = whole module) */
-  use?: { lang: string; spec: string; name: string | null; specStart: number; specEnd: number };
-  /** foreign names: the language that defined them */
-  lang?: string;
-
-  // ---- inference inputs
-  /** type annotation (`let n: int`, `a: number[]`, the return type of a function) */
-  annotation?: string;
-  /** initializer expression (let/var, class fields, `self.x = ...`) */
-  init?: Range;
-  /** position of the name inside a destructured value */
-  path?: PathSeg[];
-  /** loop variables: the iterable, and which part of each item the name takes */
-  iter?: Range & { mode: 'elem' | 'key' | 'value' };
-  /** match-arm bindings: the subject expression */
-  matchSubject?: Range;
-  /** function bodies (for return types) */
-  bodyRange?: Range & { kind: 'expr' | 'block' | 'foreign' };
-  async?: boolean;
-  /** lambda parameters: start of the lambda and the parameter's position */
-  lambda?: { at: number; index: number };
-  /** parameter position in its function */
-  paramIndex?: number;
-  /** parameter default value */
-  default?: Range;
-  /** `catch e` */
-  catchVar?: boolean;
-  /** fields declared by `init(self.x)`: the parameter */
-  paramSym?: Sym;
-  /** `use ... { name as alias }`: where `name` is written */
-  importedName?: Range;
-}
-
-export interface Scope {
-  kind: 'module' | 'block' | 'class' | 'line' | 'match';
-  start: number;
-  end: number;
-  parent: Scope | null;
-  symbols: Sym[];
-  children: Scope[];
-  owner?: Sym;
-  /** line scopes: bracket depth when opened */
-  depth?: number;
-  /** match scopes: the subject expression */
-  subject?: Range;
-  /** the body of a function or lambda: runs later, so outer names declared after it are visible */
-  fn?: boolean;
-}
-
-export interface Region {
-  /** canonical language: py | r | lua | js | ts */
-  lang: string;
-  /** tag as written: py, python, jsx, ... */
-  tag: string;
-  jsx: boolean;
-  mode: 'block' | 'line' | 'inline';
-  /** offsets of the foreign code itself (between the braces / backticks, after `>`) */
-  start: number;
-  end: number;
-  /** offsets of the whole construct including the tag */
-  tokStart: number;
-  tokEnd: number;
-  /** function bodies: the Krasl parameters, which are locals in the foreign code */
-  fn?: { name: string; params: string[] };
-}
-
-export interface Analysis {
-  /** source with CRLF normalised to LF (offsets refer to this; lines/columns match the document) */
-  src: string;
-  lineStarts: number[];
-  tokens: Token[];
-  root: Scope;
-  /** every symbol, including class members */
-  symbols: Sym[];
-  regions: Region[];
-  /** string tokens (start, end) and the interpolations inside them */
-  strings: Array<[number, number]>;
-  interps: Array<[number, number]>;
-  /** identifier references, member accesses and calls, in source order */
-  refs: Ref[];
-  members: MemberRef[];
-  calls: Call[];
-  /** references grouped by declaration (declarations themselves are not included) */
-  refsBySym: Map<Sym, Ref[]>;
-  /** comments: [start, end, isBlock] */
-  comments: Array<[number, number, boolean]>;
-  /** type annotation ranges (not code) */
-  annotations: Array<[number, number]>;
-}
-
-const CLOSERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+const CLOSERS = { ')': '(', ']': '[', '}': '{' };
 const CONT_OPS = new Set(['.', '?.', '|>', '&&', '||', '??', '=>']);
 
-function isOp(t: Token | undefined, v: string): boolean {
+function isOp(t, v) {
   return !!t && t.t === 'op' && t.v === v;
 }
-function isKw(t: Token | undefined, v: string): boolean {
+function isKw(t, v) {
   return !!t && t.t === 'kw' && t.v === v;
 }
-function isName(t: Token | undefined): boolean {
+function isName(t) {
   return !!t && (t.t === 'id' || t.t === 'kw');
 }
 
 /** Tokenise with the compiler's lexer, skipping a character whenever it throws. */
-export function tokenize(src: string, base = 0): Token[] {
-  const out: Token[] = [];
-  let lx: Lexer;
+export function tokenize(src, base = 0) {
+  const out = [];
+  let lx;
   try {
     lx = new Lexer(src, '<krasl>');
   } catch {
     return [{ t: 'eof', v: null, s: base + src.length, e: base + src.length, line: 0, col: 0 }];
   }
   let depth = 0;
-  let condDepth: number | null = null; // inside an if/while/for/match header
+  /** @type {number | null} */
+  let condDepth = null; // inside an if/while/for/match header
   let forHeader = false;
   let guard = 0;
   while (guard++ < 1_000_000) {
@@ -221,7 +51,7 @@ export function tokenize(src: string, base = 0): Token[] {
     lx.noForeignBlock = condDepth !== null && depth === condDepth;
     const nl = lx.skipTrivia();
     const p = lx.pos;
-    let tok: Token;
+    let tok;
     try {
       tok = lx.next();
     } catch {
@@ -256,59 +86,67 @@ export function tokenize(src: string, base = 0): Token[] {
 }
 
 /** The alias `use` gives a module when no `as` is written (mirrors the compiler's defaultAlias). */
-export function defaultAlias(lang: string, spec: string): string {
+export function defaultAlias(lang, spec) {
   if (lang === 'py' && !/[/\\]|\.py$/.test(spec)) return spec.split('.')[0];
   let base = spec.replace(/^node:/, '').replace(/^@[^/]+\//, '');
   base = base.split(/[/\\]/).pop() ?? base;
   base = base.replace(/\.(krasl|kr|js|mjs|cjs|ts|mts|py|R|r|lua)$/, '');
-  base = base.replace(/[-.](\w)/g, (_, c: string) => c.toUpperCase()).replace(/[^\w$]/g, '_');
+  base = base.replace(/[-.](\w)/g, (_, c) => c.toUpperCase()).replace(/[^\w$]/g, '_');
   if (/^\d/.test(base)) base = '_' + base;
   return base;
 }
 
-interface Pending {
-  syms: Sym[];
-  owner?: Sym;
-  kind: Scope['kind'];
-  /** bracket depth the body brace must open at */
-  depth: number;
-  fn?: boolean;
-}
-
 class Builder {
-  readonly tokens: Token[];
-  readonly root: Scope;
-  scope: Scope;
+  /** @type {Token[]} */
+  tokens;
+  /** @type {Scope} */
+  root;
+  /** @type {Scope} */
+  scope;
   i = 0;
-  brackets: Array<{ ch: string; scope?: Scope; tok: number }> = [];
-  pending: Pending | null = null;
-  pendingMatch: number | null = null;
-  pendingSubject: Range | undefined;
-  armSyms: { at: number; start: number; syms: Sym[] } | null = null;
-  symbols: Sym[] = [];
-  regions: Region[] = [];
-  strings: Array<[number, number]> = [];
-  interps: Array<[number, number]> = [];
-  annotations: Array<[number, number]> = [];
+  /** @type {Array<{ ch: string, scope?: Scope, tok: number }>} */
+  brackets = [];
+  /** @type {{ syms: Sym[], owner?: Sym, kind: Scope['kind'], depth: number, fn?: boolean } | null} */
+  pending = null;
+  /** @type {number | null} */
+  pendingMatch = null;
+  /** @type {Range | undefined} */
+  pendingSubject;
+  /** @type {{ at: number, start: number, syms: Sym[] } | null} */
+  armSyms = null;
+  symbols = [];
+  regions = [];
+  strings = [];
+  interps = [];
+  annotations = [];
   /** token indices of `(` that open parameter lists (not calls) */
-  paramParens = new Set<number>();
+  paramParens = new Set();
   /** `use ...` statements and `export { a as b }` aliases: identifiers there are not references */
-  skipRanges: Array<[number, number]> = [];
+  skipRanges = [];
   /** from interpolations: references not resolved inside the interpolation itself */
-  subRefs: Ref[] = [];
-  subMembers: MemberRef[] = [];
-  subCalls: Call[] = [];
-  refs: Ref[] = [];
-  members: MemberRef[] = [];
-  calls: Call[] = [];
+  subRefs = [];
+  subMembers = [];
+  subCalls = [];
+  refs = [];
+  members = [];
+  calls = [];
 
-  constructor(readonly src: string, readonly isSub = false) {
+  /** `if` / `elif` / `while` condition waiting for its body brace @type {Guard | null} */
+  pendingGuard = null;
+  /** per bracket depth: the conditions of the last if/elif chain that closed there */
+  ifChains = new Map();
+  /** type parameter lists, wrapped in their own scopes after the walk @type {Array<{ start: number, owner: Sym | null, syms: Sym[] }>} */
+  tparamScopes = [];
+
+  constructor(src, isSub = false) {
+    this.src = src;
+    this.isSub = isSub;
     this.tokens = tokenize(src);
     this.root = { kind: 'module', start: 0, end: src.length, parent: null, symbols: [], children: [] };
     this.scope = this.root;
   }
 
-  run(): void {
+  run() {
     const toks = this.tokens;
     let guard = 0;
     while (this.i < toks.length && guard++ < 5_000_000) {
@@ -325,11 +163,32 @@ class Builder {
     }
     // close whatever is still open at end of file
     while (this.scope !== this.root) this.popScope(this.src.length);
+    this.wrapTypeParamScopes();
+  }
+
+  /**
+   * Give each type parameter list its own scope, spanning from the `[` to the end of the
+   * declaration, so `T` resolves in the parameters, the return type and the body.
+   */
+  wrapTypeParamScopes() {
+    for (const tp of this.tparamScopes) {
+      const end = tp.owner ? Math.max(tp.owner.declEnd, tp.start) : tp.start;
+      const container = scopeAtRoot(this.root, tp.start);
+      /** @type {Scope} */
+      const s = { kind: 'block', start: tp.start, end, parent: container, symbols: [], children: [], typeParams: true };
+      const moved = container.children.filter((c) => c.start >= tp.start && c.end <= end);
+      container.children = container.children.filter((c) => !moved.includes(c));
+      for (const c of moved) c.parent = s;
+      s.children = moved;
+      const at = container.children.findIndex((c) => c.start > tp.start);
+      container.children.splice(at < 0 ? container.children.length : at, 0, s);
+      for (const sym of tp.syms) { sym.scope = s; s.symbols.push(sym); this.symbols.push(sym); }
+    }
   }
 
   // ---------------------------------------------------------------- scopes
-  pushScope(kind: Scope['kind'], start: number, owner?: Sym, syms: Sym[] = []): Scope {
-    const s: Scope = { kind, start, end: this.src.length, parent: this.scope, symbols: [], children: [], owner };
+  pushScope(kind, start, owner, syms = []) {
+    const s = { kind, start, end: this.src.length, parent: this.scope, symbols: [], children: [], owner };
     this.scope.children.push(s);
     this.scope = s;
     if (owner) owner.body = s;
@@ -337,10 +196,20 @@ class Builder {
     return s;
   }
 
-  popScope(end: number): void {
+  popScope(end) {
     const s = this.scope;
     if (!s.parent) return;
     s.end = end;
+    if (s.guard) {
+      // does the block always leave (its last statement returns, throws, breaks or exits)?
+      const k = s.lastStmt;
+      const last = k === undefined ? undefined : this.tokens[k];
+      s.guard.exits = !!last && (isKw(last, 'return') || isKw(last, 'throw') || isKw(last, 'break') || isKw(last, 'continue') ||
+        (last.t === 'id' && last.v === 'exit' && isOp(this.tokens[(k ?? 0) + 1], '(')));
+      if (s.guard.kind !== 'while') {
+        this.ifChains.set(s.guard.depth, { conds: [...s.guard.prev, ...(s.guard.cond ? [s.guard.cond] : [])], chain: s.guard.chain });
+      }
+    }
     if (s.owner) {
       s.owner.declEnd = Math.max(s.owner.declEnd, end);
       if ((s.kind === 'line' || s.kind === 'block') && !s.owner.bodyRange) s.owner.bodyRange = { start: s.start, end, kind: s.kind === 'line' ? 'expr' : 'block' };
@@ -348,7 +217,7 @@ class Builder {
     this.scope = s.parent;
   }
 
-  closeLineScopes(t: Token): void {
+  closeLineScopes(t) {
     while (this.scope.kind === 'line') {
       const d = this.scope.depth ?? 0;
       const atDepth = this.brackets.length === d;
@@ -364,30 +233,30 @@ class Builder {
     }
   }
 
-  addSym(sym: Sym): Sym {
+  addSym(sym) {
     sym.scope = this.scope;
     this.scope.symbols.push(sym);
     this.symbols.push(sym);
     return sym;
   }
 
-  mkSym(name: string, kind: SymKind, nameTok: { s: number; e: number }, declStart: number, detail: string, extra: Partial<Sym> = {}): Sym {
+  mkSym(name, kind, nameTok, declStart, detail, extra = {}) {
     return {
       name, kind, start: nameTok.s, end: nameTok.e, declStart, declEnd: this.lineEnd(nameTok.e),
       detail, children: [], scope: null, hoisted: kind === 'function' || kind === 'class', ...extra,
     };
   }
 
-  lineEnd(off: number): number {
+  lineEnd(off) {
     const k = this.src.indexOf('\n', off);
     return k < 0 ? this.src.length : k;
   }
 
-  text(a: number, b: number): string {
+  text(a, b) {
     return this.src.slice(a, b).replace(/\s+/g, ' ').trim();
   }
 
-  atStmtStart(k: number): boolean {
+  atStmtStart(k) {
     if (k === 0) return true;
     const t = this.tokens[k];
     const p = this.tokens[k - 1];
@@ -395,7 +264,7 @@ class Builder {
   }
 
   /** Index of the token closing the bracket opened at `k` (or the last token). */
-  matchClose(k: number): number {
+  matchClose(k) {
     let depth = 0;
     for (let j = k; j < this.tokens.length; j++) {
       const t = this.tokens[j];
@@ -408,7 +277,7 @@ class Builder {
   }
 
   /** Offset where the expression starting at token k ends (end of statement, or of an argument). */
-  exprEnd(k: number, stopAtComma = false): number {
+  exprEnd(k, stopAtComma = false) {
     const toks = this.tokens;
     let depth = 0;
     let last = k - 1;
@@ -432,7 +301,7 @@ class Builder {
   }
 
   /** Skip a type annotation starting at token k; returns the index after it. */
-  skipAnnotation(k: number, stops: string[]): { end: number; text: string } {
+  skipAnnotation(k, stops, kwStops) {
     const toks = this.tokens;
     let depth = 0;
     let j = k;
@@ -440,6 +309,7 @@ class Builder {
       const t = toks[j];
       if (t.t === 'eof' || (j > k && t.nl && depth === 0)) break;
       if (t.t === 'foreign') break;
+      if (kwStops && depth === 0 && t.t === 'kw' && kwStops.includes(t.v)) break;
       if (t.t === 'op') {
         if (depth === 0 && stops.includes(t.v) && !(j === k && t.v === '{')) break; // `-> {a: int} {`: dict type first
         if (t.v === '(' || t.v === '[' || t.v === '{') depth++;
@@ -447,19 +317,200 @@ class Builder {
       }
     }
     if (j > k) this.annotations.push([toks[k].s, toks[j - 1].e]);
-    return { end: j, text: j > k ? this.text(toks[k].s, toks[j - 1].e) : '' };
+    return { end: j, text: j > k ? this.text(toks[k].s, toks[j - 1].e) : '', start: toks[k]?.s ?? 0 };
   }
 
-  enclosingClass(): Sym | undefined {
-    for (let s: Scope | null = this.scope; s; s = s.parent) if (s.kind === 'class') return s.owner;
+  /** Token index just past a type expression starting at k (`type X = <type>`). */
+  typeExprEnd(k) {
+    const toks = this.tokens;
+    let depth = 0, j = k;
+    for (; j < toks.length; j++) {
+      const t = toks[j];
+      if (t.t === 'eof' || t.t === 'foreign') break;
+      if (j > k && t.nl && depth === 0 && !isOp(t, '|') && !isOp(t, '&')) {
+        // a line ending in an operator continues: `type X =` / `A |` / `fn() ->`
+        const prev = toks[j - 1];
+        if (!(prev.t === 'op' && ['|', '&', '=', '->', ','].includes(prev.v))) break;
+      }
+      if (t.t === 'op') {
+        if (depth === 0 && t.v === ';') break;
+        if (t.v === '(' || t.v === '[' || t.v === '{') depth++;
+        else if (t.v in CLOSERS) { if (depth === 0) break; depth--; }
+      }
+    }
+    return j;
+  }
+
+  /** `[T, U: Bound = Default]` at token `open`: type parameter symbols. */
+  parseTypeParamsAt(open) {
+    const toks = this.tokens;
+    const close = this.matchClose(open);
+    const syms = [];
+    let depth = 0, expectName = true;
+    for (let j = open + 1; j < close; j++) {
+      const t = toks[j];
+      if (expectName && t.t === 'id' && depth === 0) {
+        // the constraint / default text, for the detail
+        let e = j + 1, d = 0;
+        while (e < close) { const x = toks[e]; if (x.t === 'op' && (x.v === '(' || x.v === '[' || x.v === '{')) d++; else if (x.t === 'op' && x.v in CLOSERS) d--; else if (d === 0 && isOp(x, ',')) break; e++; }
+        const rest = e > j + 1 ? this.text(toks[j + 1].s, toks[e - 1].e) : '';
+        const bound = rest.startsWith(':') ? `: ${rest.slice(1).trim()}` : rest ? ` ${rest}` : '';
+        syms.push(this.mkSym(t.v, 'typeParam', t, t.s, `(type parameter) ${t.v}${bound}`, { hoisted: true, paramIndex: syms.length }));
+        expectName = false;
+        continue;
+      }
+      if (t.t === 'op') {
+        if (t.v === '(' || t.v === '[' || t.v === '{') depth++;
+        else if (t.v in CLOSERS) depth--;
+        else if (t.v === ',' && depth === 0) expectName = true;
+      }
+    }
+    this.annotations.push([toks[open].s, toks[close].e]);
+    const range = { start: toks[open].s, end: toks[close].e };
+    for (const s of syms) s.typeParamsRange = range; // where to find the constraint and default
+    return { syms, close, range };
+  }
+
+  /** `type Name[T] = ...` / `interface Name[T] extends A { ... }` starting at token k? */
+  isTypeDecl(k) {
+    const toks = this.tokens;
+    const n = toks[k + 1], after = toks[k + 2];
+    if (!n || n.t !== 'id' || n.nl || !after) return false;
+    if (toks[k].v === 'type') return isOp(after, '=') || (isOp(after, '[') && !after.nl);
+    return isOp(after, '{') || isKw(after, 'extends') || (isOp(after, '[') && !after.nl);
+  }
+
+  typeDecl() {
+    const toks = this.tokens;
+    const kw = toks[this.i];
+    const kind = kw.v === 'type' ? 'type' : 'interface';
+    const exported = isKw(toks[this.i - 1], 'export');
+    const nameTok = toks[this.i + 1];
+    let j = this.i + 2;
+    /** @type {TypeParamList | null} */
+    let tp = null;
+    if (isOp(toks[j], '[')) { tp = this.parseTypeParamsAt(j); j = tp.close + 1; }
+    let end, open = -1, close = -1;
+    if (kind === 'type') {
+      if (!isOp(toks[j], '=')) { this.i = j; return; }
+      end = this.typeExprEnd(j + 1);
+      if (end > j + 1) this.annotations.push([toks[j + 1].s, toks[end - 1].e]);
+    } else {
+      let k = j;
+      while (k < toks.length && toks[k].t !== 'eof' && !isOp(toks[k], '{')) k++;
+      if (!isOp(toks[k], '{')) { this.i = k; return; }
+      if (isKw(toks[j], 'extends') && k > j + 1) this.annotations.push([toks[j + 1].s, toks[k - 1].e]);
+      open = k;
+      close = this.matchClose(k);
+      this.annotations.push([toks[open].s, toks[close].e]);
+      end = close + 1;
+    }
+    const declEnd = toks[Math.max(this.i, end - 1)].e;
+    const detail = this.text(kw.s, Math.min(declEnd, this.lineEnd(kw.s))).replace(/\s*\{$/, '');
+    const sym = this.addSym(this.mkSym(nameTok.v, kind, nameTok, exported ? toks[this.i - 1].s : kw.s, detail.slice(0, 120), {
+      exported, declEnd, hoisted: true, typeParams: tp ? tp.syms : undefined, typeParamsRange: tp ? tp.range : undefined,
+    }));
+    if (tp) this.tparamScopes.push({ start: tp.range.start, owner: sym, syms: tp.syms });
+    if (kind === 'interface') this.interfaceMembers(sym, open, close);
+    this.i = Math.max(end, this.i + 1);
+  }
+
+  /** Members of an interface body, as children (outline, hover, completion). */
+  interfaceMembers(sym, open, close) {
+    const toks = this.tokens;
+    let depth = 0, start = true;
+    for (let j = open + 1; j < close; j++) {
+      const t = toks[j];
+      if (depth === 0 && (start || t.nl)) {
+        let k = j;
+        if (toks[k].t === 'id' && toks[k].v === 'readonly' && (isName(toks[k + 1]) || toks[k + 1]?.t === 'str') && !isOp(toks[k + 1], ':')) k++;
+        if (isKw(toks[k], 'fn') && isName(toks[k + 1])) k++;
+        const n = toks[k];
+        if (n && (isName(n) || n.t === 'str')) {
+          let q = k + 1;
+          if (isOp(toks[q], '?')) q++;
+          const method = isOp(toks[q], '(') || isOp(toks[q], '[');
+          if (method || isOp(toks[q], ':')) {
+            let e = q, d = 0;
+            while (e < close) {
+              const x = toks[e];
+              if (d === 0 && (isOp(x, ',') || isOp(x, ';') || (x.nl && e > q))) break;
+              if (x.t === 'op' && (x.v === '(' || x.v === '[' || x.v === '{')) d++; else if (x.t === 'op' && x.v in CLOSERS) d--;
+              e++;
+            }
+            const ro = k > j && toks[j].v === 'readonly' ? 'readonly ' : '';
+            const m = this.mkSym(String(n.v), method ? 'method' : 'field', n, toks[j].s, `${ro}${sym.name}.${this.text(n.s, toks[e - 1].e)}`.slice(0, 120), { hoisted: true, memberOf: sym });
+            m.scope = null;
+            sym.children.push(m);
+            this.symbols.push(m);
+          }
+        }
+      }
+      start = false;
+      if (t.t === 'op') {
+        if (t.v === '(' || t.v === '[' || t.v === '{') depth++;
+        else if (t.v in CLOSERS) depth--;
+        else if (depth === 0 && (t.v === ',' || t.v === ';')) start = true;
+      }
+    }
+  }
+
+  /** `if` / `elif` / `while` header: remember the condition for the body's scope (narrowing). */
+  guardHeader(t) {
+    const toks = this.tokens;
+    let j = this.i + 1, depth = 0;
+    while (j < toks.length && toks[j].t !== 'eof') {
+      const x = toks[j];
+      if (depth === 0 && x.nl && j > this.i + 1) return; // comprehension clause or match guard
+      if (x.t === 'op' && x.v === '{' && depth === 0) break;
+      if (x.t === 'op' && (x.v === '(' || x.v === '[' || x.v === '{')) depth++;
+      else if (x.t === 'op' && x.v in CLOSERS) { if (depth === 0) return; depth--; }
+      else if (depth === 0 && isOp(x, '=>')) return;
+      j++;
+    }
+    if (j >= toks.length || toks[j].t === 'eof' || j === this.i + 1) return;
+    const cond = { start: toks[this.i + 1].s, end: toks[j - 1].e };
+    const d = this.brackets.length;
+    const chained = t.v === 'elif' || (t.v === 'if' && isKw(toks[this.i - 1], 'else'));
+    const prev = chained ? this.ifChains.get(d) : undefined;
+    this.pendingGuard = {
+      cond, kind: t.v === 'while' ? 'while' : chained ? 'elif' : 'if', prev: prev ? prev.conds.slice() : [],
+      chain: prev ? prev.chain : cond.start, depth: d, exits: false,
+    };
+  }
+
+  /** Is the `as` / `satisfies` at token k a type assertion (`x as T`)? */
+  isCastAt(k) {
+    const prev = this.tokens[k - 1];
+    if (!prev || this.tokens[k].nl) return false;
+    const top = this.brackets[this.brackets.length - 1];
+    if (top && isKw(this.tokens[top.tok - 1], 'export')) return false; // export { a as b }
+    return prev.t === 'id' || prev.t === 'num' || prev.t === 'str' || prev.t === 'tmpl' || prev.t === 'bigint' ||
+      isOp(prev, ')') || isOp(prev, ']') || isOp(prev, '}') || isOp(prev, '!') ||
+      isKw(prev, 'self') || isKw(prev, 'true') || isKw(prev, 'false') || isKw(prev, 'nil');
+  }
+
+  enclosingClass() {
+    for (let s = /** @type {Scope | null} */ (this.scope); s; s = s.parent) if (s.kind === 'class') return s.owner;
     return undefined;
   }
 
   // ---------------------------------------------------------------- main step
-  step(t: Token): void {
+  step(t) {
     const toks = this.tokens;
     // a pending body that never got its brace expires at the next line at the same depth
     if (this.pending && t.nl && this.brackets.length === this.pending.depth && !isOp(t, '{')) this.pending = null;
+    const topB = this.brackets[this.brackets.length - 1];
+    if (topB && topB.ch === '{' && topB.scope === this.scope && !isOp(t, '}') && this.atStmtStart(this.i)) this.scope.lastStmt = this.i;
+    if (t.t === 'id' && (t.v === 'type' || t.v === 'interface') && (this.atStmtStart(this.i) || isKw(toks[this.i - 1], 'export')) && this.isTypeDecl(this.i)) {
+      this.typeDecl();
+      return;
+    }
+    if ((isKw(t, 'as') || (t.t === 'id' && t.v === 'satisfies')) && this.isCastAt(this.i)) {
+      const ann = this.skipAnnotation(this.i + 1, CAST_STOPS, CAST_KW_STOPS);
+      this.i = Math.max(ann.end, this.i + 1);
+      return;
+    }
 
     if (this.scope.kind === 'class' && this.atStmtStart(this.i) && isName(t)) {
       if (this.classMember()) return;
@@ -487,7 +538,7 @@ class Builder {
           }
           case '=>': {
             const prev = toks[this.i - 1];
-            let syms: Sym[] = [];
+            let syms = [];
             if (this.armSyms && this.armSyms.at === this.i) {
               // arm bindings are visible from the pattern on (guards use them)
               const arm = this.pushScope('line', this.armSyms.start, undefined, this.armSyms.syms);
@@ -506,6 +557,14 @@ class Builder {
       case 'kw':
         switch (t.v) {
           case 'let': case 'var': this.letDecl(t); return;
+          case 'if': case 'elif': case 'while': this.guardHeader(t); break;
+          case 'else': {
+            const prev = this.ifChains.get(this.brackets.length);
+            if (prev && isOp(toks[this.i + 1], '{')) {
+              this.pendingGuard = { cond: null, kind: 'else', prev: prev.conds.slice(), chain: prev.chain, depth: this.brackets.length, exits: false };
+            }
+            break;
+          }
           case 'fn': this.fnDecl(); return;
           case 'class': this.classDecl(); return;
           case 'use': this.useDecl(); return;
@@ -562,16 +621,16 @@ class Builder {
    * At the start of a match arm: names bound by the pattern (`n: int if n < 0 =>`,
    * `[first, ...rest] =>`, `{kind: "circle", r} =>`, `Point{x, y} =>`) for the arm body.
    */
-  matchArm(): void {
+  matchArm() {
     const toks = this.tokens;
     if (this.armSyms && this.armSyms.at >= this.i) return; // already scanned this arm
     const TYPES = new Set(['int', 'str', 'num', 'float', 'bool', 'list', 'dict', 'set', 'fn', 'nil']);
-    const names: Token[] = [];
+    const names = [];
     let depth = 0;
     let guard = false;
     const subject = this.scope.subject;
     // structured info for the common pattern shapes
-    const info = new Map<Token, Partial<Sym>>();
+    const info = new Map();
     const first = toks[this.i];
     if (isOp(first, '[') || isOp(first, '{')) {
       for (const n of this.readPatternP(this.i).names) info.set(n.t, { path: n.path });
@@ -607,19 +666,23 @@ class Builder {
     }
   }
 
-  openBrace(t: Token): void {
+  openBrace(t) {
     const p = this.pending && this.pending.depth === this.brackets.length ? this.pending : null;
     if (p) this.pending = null; // a brace nested deeper (a dict in a for-iterable) leaves it pending
-    let kind: Scope['kind'] = p ? p.kind : 'block';
-    let subject: Range | undefined;
+    let kind = p ? p.kind : 'block';
+    let subject;
     if (!p && this.pendingMatch === this.brackets.length) { kind = 'match'; this.pendingMatch = null; subject = this.pendingSubject; this.pendingSubject = undefined; }
     const scope = this.pushScope(kind, t.s, p?.owner, p?.syms);
     if (subject) scope.subject = subject;
+    if (!p && kind === 'block' && this.pendingGuard && this.pendingGuard.depth === this.brackets.length) {
+      scope.guard = this.pendingGuard;
+      this.pendingGuard = null;
+    }
     if (p?.fn) scope.fn = true;
     this.brackets.push({ ch: '{', scope, tok: this.i });
   }
 
-  closeBrace(t: Token): void {
+  closeBrace(t) {
     // pop to the nearest open brace (tolerates unbalanced parens inside)
     let k = this.brackets.length - 1;
     while (k >= 0 && this.brackets[k].ch !== '{') k--;
@@ -634,7 +697,7 @@ class Builder {
   }
 
   /** At a `=>`: the body is either a `{ block }` or the rest of the expression. */
-  arrowBody(params: Sym[], owner?: Sym): void {
+  arrowBody(params, owner) {
     const toks = this.tokens;
     const next = toks[this.i + 1];
     if (isOp(next, '{')) {
@@ -651,15 +714,15 @@ class Builder {
 
   // ---------------------------------------------------------------- patterns
   /** Read a binding pattern starting at token k; returns the names it binds and the next index. */
-  readPattern(k: number, stop = this.tokens.length): { names: Token[]; next: number } {
+  readPattern(k, stop = this.tokens.length) {
     const r = this.readPatternP(k, stop);
     return { names: r.names.map((n) => n.t), next: r.next };
   }
 
   /** Like readPattern, with the path of each name inside the destructured value. */
-  readPatternP(k: number, stop = this.tokens.length, path: PathSeg[] = []): { names: Array<{ t: Token; path: PathSeg[]; default?: Range }>; next: number } {
+  readPatternP(k, stop = this.tokens.length, path = []) {
     const toks = this.tokens;
-    const names: Array<{ t: Token; path: PathSeg[]; default?: Range }> = [];
+    const names = [];
     const t = toks[k];
     if (!t || k >= stop) return { names, next: k };
     if (t.t === 'id') return { names: [{ t, path }], next: k + 1 };
@@ -694,37 +757,39 @@ class Builder {
   }
 
   /** Parameters between the parens at `open` and `close`. */
-  parseParams(open: number, close: number): { params: Param[]; syms: Sym[] } {
+  parseParams(open, close) {
     const toks = this.tokens;
-    const params: Param[] = [];
-    const syms: Sym[] = [];
+    const params = [];
+    const syms = [];
     this.paramParens.add(open);
     let segStart = open + 1;
     let depth = 0;
-    const flush = (end: number) => {
+    const flush = (end) => {
       if (end <= segStart) return;
       const a = toks[segStart], b = toks[end - 1];
       const label = this.text(a.s, b.e);
-      let names: Array<{ t: Token; path: PathSeg[] }> = [];
+      let names = [];
       let after = segStart;
       const rest = isOp(a, '...');
       if (rest) { const n = toks[segStart + 1]; if (n && n.t === 'id') names = [{ t: n, path: [] }]; after = segStart + 2; }
       else if (isKw(a, 'self') && isOp(toks[segStart + 1], '.') && isName(toks[segStart + 2])) { names = [{ t: toks[segStart + 2], path: [] }]; after = segStart + 3; }
       else { const r = this.readPatternP(segStart, end); names = r.names; after = r.next; }
-      let annotation: string | undefined;
-      let def: Range | undefined;
+      let annotation, annotationStart;
+      let def;
       if (isOp(toks[after], ':') && after < end) {
         const ann = this.skipAnnotation(after + 1, ['=', ',', ')']);
         annotation = ann.text || undefined;
+        annotationStart = annotation ? ann.start : undefined;
         after = ann.end;
       }
       if (isOp(toks[after], '=') && after + 1 < end) def = { start: toks[after + 1].s, end: toks[end - 1].e };
       const single = names.length === 1 && !isOp(a, '[') && !isOp(a, '{');
       const index = params.length;
-      params.push({ name: single ? names[0].t.v : label, label, annotation, default: def, rest: rest || undefined });
+      params.push({ name: single ? names[0].t.v : label, label, annotation, annotationStart, default: def, rest: rest || undefined });
       for (const n of names) {
         syms.push(this.mkSym(n.t.v, 'parameter', n.t, n.t.s, `(parameter) ${single ? label : n.t.v}`, {
-          paramIndex: index, annotation: single ? annotation : undefined, default: single ? def : undefined, path: single ? undefined : n.path,
+          paramIndex: index, annotation: single ? annotation : undefined, annotationStart: single ? annotationStart : undefined,
+          default: single ? def : undefined, path: single ? undefined : n.path, rest: rest || undefined,
         }));
       }
     };
@@ -740,18 +805,19 @@ class Builder {
   }
 
   // ---------------------------------------------------------------- declarations
-  letDecl(kw: Token): void {
+  letDecl(kw) {
     const toks = this.tokens;
     const exported = isKw(toks[this.i - 1], 'export');
     const { names, next } = this.readPatternP(this.i + 1);
     let j = next;
-    let annotation: string | undefined;
+    let annotation, annotationStart;
     if (isOp(toks[j], ':')) {
       const ann = this.skipAnnotation(j + 1, ['=']);
       annotation = ann.text || undefined;
+      annotationStart = annotation ? ann.start : undefined;
       j = ann.end;
     }
-    let init: Range | undefined;
+    let init;
     let stmtEnd = this.lineEnd(kw.s);
     if (isOp(toks[j], '=') && toks[j + 1] && toks[j + 1].t !== 'eof') {
       init = { start: toks[j + 1].s, end: this.exprEnd(j + 1) };
@@ -761,13 +827,13 @@ class Builder {
     const single = names.length === 1 && names[0].path.length === 0;
     for (const n of names) {
       this.addSym(this.mkSym(n.t.v, kw.v === 'let' ? 'constant' : 'variable', n.t, exported ? toks[this.i - 1].s : kw.s, detail, {
-        exported, declEnd: stmtEnd, init, annotation: single ? annotation : undefined, path: single ? undefined : n.path,
+        exported, declEnd: stmtEnd, init, annotation: single ? annotation : undefined, annotationStart: single ? annotationStart : undefined, path: single ? undefined : n.path,
       }));
     }
     this.i = Math.max(next, this.i + 1);
   }
 
-  fnDecl(): void {
+  fnDecl() {
     const toks = this.tokens;
     const kw = toks[this.i];
     let declStart = kw.s;
@@ -780,6 +846,9 @@ class Builder {
     let j = this.i + 1;
     const nameTok = toks[j] && toks[j].t === 'id' ? toks[j] : null;
     if (nameTok) j++;
+    /** @type {TypeParamList | null} */
+    let tp = null;
+    if (isOp(toks[j], '[') && !toks[j].nl) { tp = this.parseTypeParamsAt(j); j = tp.close + 1; }
     if (!isOp(toks[j], '(')) {
       if (nameTok) this.addSym(this.mkSym(nameTok.v, 'function', nameTok, declStart, `fn ${nameTok.v}`, { exported }));
       this.i = j;
@@ -787,21 +856,27 @@ class Builder {
     }
     const close = this.matchClose(j);
     const { params, syms } = this.parseParams(j, close);
-    const sig = `${nameTok ? nameTok.v : 'fn'}(${params.map((p) => p.label).join(', ')})`;
-    let sym: Sym | undefined;
+    const tpText = tp ? this.text(tp.range.start, tp.range.end) : '';
+    const sig = `${nameTok ? nameTok.v : 'fn'}${tpText}(${params.map((p) => p.label).join(', ')})`;
+    let sym;
     if (nameTok) {
       const isAsync = isKw(toks[this.i - 1], 'async');
-      sym = this.addSym(this.mkSym(nameTok.v, 'function', nameTok, declStart, `${isAsync ? 'async ' : ''}fn ${sig}`, { params, exported, async: isAsync || undefined }));
+      sym = this.addSym(this.mkSym(nameTok.v, 'function', nameTok, declStart, `${isAsync ? 'async ' : ''}fn ${sig}`, {
+        params, exported, async: isAsync || undefined, typeParams: tp ? tp.syms : undefined, typeParamsRange: tp ? tp.range : undefined,
+      }));
+      if (tp) this.tparamScopes.push({ start: tp.range.start, owner: sym, syms: tp.syms });
+    } else if (tp) {
+      for (const t of tp.syms) syms.push(t); // anonymous `fn[T](...)`: visible in the body
     }
     this.functionBody(close + 1, sym, syms, params);
   }
 
   /** After a parameter list: optional return type, then `=> expr`, `{ block }` or a foreign block. */
-  functionBody(j: number, sym: Sym | undefined, syms: Sym[], params: Param[]): void {
+  functionBody(j, sym, syms, params) {
     const toks = this.tokens;
     if (isOp(toks[j], ':') || isOp(toks[j], '->')) {
       const ann = this.skipAnnotation(j + 1, ['=>', '{']);
-      if (sym && ann.text) { sym.detail += ` -> ${ann.text}`; sym.annotation = ann.text; }
+      if (sym && ann.text) { sym.detail += ` -> ${ann.text}`; sym.annotation = ann.text; sym.annotationStart = ann.start; }
       j = ann.end;
     }
     const body = toks[j];
@@ -827,28 +902,54 @@ class Builder {
     }
   }
 
-  classDecl(): void {
+  classDecl() {
     const toks = this.tokens;
     const kw = toks[this.i];
     const exported = isKw(toks[this.i - 1], 'export');
     const nameTok = toks[this.i + 1];
     if (!nameTok || nameTok.t !== 'id') { this.i++; return; }
     let j = this.i + 2;
-    let superName: string | undefined;
+    /** @type {TypeParamList | null} */
+    let tp = null;
+    if (isOp(toks[j], '[') && !toks[j].nl) { tp = this.parseTypeParamsAt(j); j = tp.close + 1; }
+    let superName, superArgsRange, implementsRange;
     if (isKw(toks[j], 'extends')) {
       const a = toks[j + 1];
       j++;
-      while (j < toks.length && toks[j].t !== 'eof' && !isOp(toks[j], '{') && !(toks[j].nl && j > this.i + 3)) j++;
+      let depth = 0;
+      while (j < toks.length && toks[j].t !== 'eof') {
+        const x = toks[j];
+        if (depth === 0 && (isOp(x, '{') || isOp(x, '[') || (x.t === 'id' && x.v === 'implements'))) break;
+        if (x.nl && j > this.i + 3 && depth === 0) break;
+        if (isOp(x, '(')) depth++; else if (isOp(x, ')')) depth--;
+        j++;
+      }
       if (a && j > 0) superName = this.text(a.s, toks[j - 1].e);
+      if (isOp(toks[j], '[') && !toks[j].nl) {
+        // `extends Box[int]`: the base class's type arguments
+        const close = this.matchClose(j);
+        superArgsRange = { start: toks[j].s, end: toks[close].e };
+        this.annotations.push([superArgsRange.start, superArgsRange.end]);
+        j = close + 1;
+      }
     }
-    const detail = `class ${nameTok.v}${superName ? ` extends ${superName}` : ''}`;
-    const sym = this.addSym(this.mkSym(nameTok.v, 'class', nameTok, exported ? toks[this.i - 1].s : kw.s, detail, { exported, superName }));
+    if (toks[j]?.t === 'id' && toks[j].v === 'implements' && !toks[j].nl) {
+      const ann = this.skipAnnotation(j + 1, ['{']);
+      if (ann.text) implementsRange = { start: ann.start, end: toks[ann.end - 1].e };
+      j = ann.end;
+    }
+    const tpText = tp ? this.text(tp.range.start, tp.range.end) : '';
+    const detail = `class ${nameTok.v}${tpText}${superName ? ` extends ${superName}${superArgsRange ? this.text(superArgsRange.start, superArgsRange.end) : ''}` : ''}${implementsRange ? ` implements ${this.text(implementsRange.start, implementsRange.end)}` : ''}`;
+    const sym = this.addSym(this.mkSym(nameTok.v, 'class', nameTok, exported ? toks[this.i - 1].s : kw.s, detail, {
+      exported, superName, superArgsRange, implementsRange, typeParams: tp ? tp.syms : undefined, typeParamsRange: tp ? tp.range : undefined,
+    }));
+    if (tp) this.tparamScopes.push({ start: tp.range.start, owner: sym, syms: tp.syms });
     if (isOp(toks[j], '{')) this.pending = { syms: [], owner: sym, kind: 'class', depth: this.brackets.length };
     this.i = j;
   }
 
   /** A member at the start of a statement in a class body. Returns false if not recognised. */
-  classMember(): boolean {
+  classMember() {
     const toks = this.tokens;
     const cls = this.scope.owner;
     if (!cls) return false;
@@ -857,7 +958,7 @@ class Builder {
     let isStatic = false;
     if (isKw(toks[j], 'static')) { isStatic = true; j++; }
     if (isKw(toks[j], 'async')) j++;
-    let accessor: string | null = null;
+    let accessor = null;
     if (toks[j]?.t === 'id' && (toks[j].v === 'get' || toks[j].v === 'set') && isName(toks[j + 1]) && !isOp(toks[j + 1], '(')) {
       accessor = toks[j].v; this.skipRanges.push([toks[j].s, toks[j].e]); j++;
     }
@@ -865,12 +966,23 @@ class Builder {
     const nameTok = toks[j];
     if (!isName(nameTok)) return false;
     const owner = cls.name;
-    if (isOp(toks[j + 1], '(')) {
-      const close = this.matchClose(j + 1);
-      const { params, syms } = this.parseParams(j + 1, close);
-      const kind: SymKind = accessor ? 'property' : 'method';
+    let pj = j + 1;
+    /** @type {TypeParamList | null} */
+    let tp = null;
+    if (!accessor && isOp(toks[pj], '[') && !toks[pj].nl) {
+      const close = this.matchClose(pj);
+      if (isOp(toks[close + 1], '(')) { tp = this.parseTypeParamsAt(pj); pj = close + 1; }
+    }
+    if (isOp(toks[pj], '(')) {
+      const close = this.matchClose(pj);
+      const { params, syms } = this.parseParams(pj, close);
+      const kind = accessor ? 'property' : 'method';
       const prefix = accessor ? `${accessor} ` : isStatic ? 'static fn ' : nameTok.v === 'init' ? '' : 'fn ';
-      const sym = this.mkSym(nameTok.v, kind, nameTok, start.s, `${prefix}${owner}.${nameTok.v}(${params.map((p) => p.label).join(', ')})`, { params, isStatic, hoisted: true });
+      const tpText = tp ? this.text(tp.range.start, tp.range.end) : '';
+      const sym = this.mkSym(nameTok.v, kind, nameTok, start.s, `${prefix}${owner}.${nameTok.v}${tpText}(${params.map((p) => p.label).join(', ')})`, {
+        params, isStatic, hoisted: true, typeParams: tp ? tp.syms : undefined, typeParamsRange: tp ? tp.range : undefined,
+      });
+      if (tp) this.tparamScopes.push({ start: tp.range.start, owner: sym, syms: tp.syms });
       cls.children.push(sym);
       this.symbols.push(sym);
       if (nameTok.v === 'init') {
@@ -897,10 +1009,10 @@ class Builder {
     const after = toks[j + 1];
     if (isOp(after, '=') || isOp(after, ':') || !after || after.nl || after.t === 'eof' || isOp(after, '}') || isOp(after, ';')) {
       let k = j + 1;
-      let annotation: string | undefined;
-      if (isOp(toks[k], ':')) { const ann = this.skipAnnotation(k + 1, ['=']); annotation = ann.text || undefined; k = ann.end; }
+      let annotation, annotationStart;
+      if (isOp(toks[k], ':')) { const ann = this.skipAnnotation(k + 1, ['=']); annotation = ann.text || undefined; annotationStart = annotation ? ann.start : undefined; k = ann.end; }
       const init = isOp(toks[k], '=') && toks[k + 1] && toks[k + 1].t !== 'eof' ? { start: toks[k + 1].s, end: this.exprEnd(k + 1) } : undefined;
-      const sym = this.mkSym(nameTok.v, 'field', nameTok, start.s, `${isStatic ? 'static ' : ''}${owner}.${this.text(nameTok.s, this.lineEnd(nameTok.s))}`.slice(0, 120), { isStatic, hoisted: true, annotation, init });
+      const sym = this.mkSym(nameTok.v, 'field', nameTok, start.s, `${isStatic ? 'static ' : ''}${owner}.${this.text(nameTok.s, this.lineEnd(nameTok.s))}`.slice(0, 120), { isStatic, hoisted: true, annotation, annotationStart, init });
       cls.children.push(sym);
       this.symbols.push(sym);
       this.i = isOp(toks[k], '=') ? k + 1 : k;
@@ -909,7 +1021,7 @@ class Builder {
     return false;
   }
 
-  useDecl(): void {
+  useDecl() {
     const toks = this.tokens;
     const kw = toks[this.i];
     let j = this.i + 1;
@@ -934,7 +1046,7 @@ class Builder {
     } else { this.i = j; return; }
     const stmtEnd = this.lineEnd(kw.s);
     const detail = this.text(kw.s, stmtEnd).slice(0, 120);
-    const use = (name: string | null) => ({ lang, spec, name, specStart: specTok.s, specEnd });
+    const use = (name) => ({ lang, spec, name, specStart: specTok.s, specEnd });
     let bound = false;
     if (isKw(toks[j], 'as') && toks[j + 1]?.t === 'id') {
       const a = toks[j + 1];
@@ -948,10 +1060,15 @@ class Builder {
       while (k < close) {
         const n = toks[k];
         if (isName(n) || n.t === 'str') {
-          let local = n;
+          // `{ type Point }`: a type-only import
+          const typeOnly = n.t === 'id' && n.v === 'type' && (isName(toks[k + 1]) || toks[k + 1]?.t === 'str') && !isKw(toks[k + 1], 'as') && k + 1 < close;
+          const nm = typeOnly ? toks[++k] : n;
+          let local = nm;
           if (isKw(toks[k + 1], 'as') && toks[k + 2]?.t === 'id') { local = toks[k + 2]; k += 2; }
-          const imported = String(n.v);
-          this.addSym(this.mkSym(String(local.v), 'import', local, kw.s, `use ${lang === 'krasl' ? '' : lang + ' '}${JSON.stringify(spec)} { ${imported}${local !== n ? ` as ${local.v}` : ''} }`, { use: use(imported), declEnd: stmtEnd, importedName: { start: n.s, end: n.e } }));
+          const imported = String(nm.v);
+          this.addSym(this.mkSym(String(local.v), 'import', local, kw.s, `use ${lang === 'krasl' ? '' : lang + ' '}${JSON.stringify(spec)} { ${typeOnly ? 'type ' : ''}${imported}${local !== nm ? ` as ${local.v}` : ''} }`, {
+            use: { ...use(imported), typeOnly: typeOnly || undefined }, declEnd: stmtEnd, importedName: { start: nm.s, end: nm.e },
+          }));
         }
         k++;
       }
@@ -966,15 +1083,15 @@ class Builder {
     this.i = Math.max(j, this.i + 1);
   }
 
-  forDecl(): void {
+  forDecl() {
     const toks = this.tokens;
     const kw = toks[this.i];
     const r1 = this.readPatternP(this.i + 1);
-    let names = r1.names.map((n) => ({ ...n, mode: 'elem' as 'elem' | 'key' | 'value' }));
+    let names = r1.names.map((n) => ({ ...n, mode: 'elem'  }));
     let j = r1.next;
     if (isOp(toks[j], ',')) {
       const r2 = this.readPatternP(j + 1);
-      names = [...names.map((n) => ({ ...n, mode: 'key' as const })), ...r2.names.map((n) => ({ ...n, mode: 'value' as const }))];
+      names = [...names.map((n) => ({ ...n, mode: 'key'  })), ...r2.names.map((n) => ({ ...n, mode: 'value'  }))];
       j = r2.next;
     }
     if (!isKw(toks[j], 'in')) { this.i = Math.max(j, this.i + 1); return; }
@@ -1003,17 +1120,17 @@ class Builder {
   }
 
   // ---------------------------------------------------------------- foreign code & strings
-  foreign(t: Token, statement: boolean, fn?: Region['fn']): void {
+  foreign(t, statement, fn) {
     const tag = /^[A-Za-z]+/.exec(this.src.slice(t.s, t.s + 12))?.[0] ?? String(t.v.lang);
-    const mode = t.v.mode as Region['mode'];
-    let start: number, end: number;
+    const mode = t.v.mode ;
+    let start, end;
     if (mode === 'block') { start = this.src.indexOf('{', t.s + tag.length) + 1; end = t.e - 1; }
     else if (mode === 'line') { start = t.s + tag.length + 1; end = t.e; }
     else { start = t.s + tag.length + 1; end = Math.max(start, t.e - 1); }
     this.regions.push({ lang: t.v.lang, tag, jsx: !!t.v.jsx, mode, start, end, tokStart: t.s, tokEnd: t.e, fn });
     if (!statement || mode === 'inline' || fn) return;
     // names defined at the top level of a statement-level block flow back into Krasl
-    let names: string[] = [];
+    let names = [];
     try { names = [...definedNames(t.v.lang, t.v.code)]; } catch { names = []; }
     const body = this.src.slice(start, end);
     for (const name of names) {
@@ -1023,9 +1140,9 @@ class Builder {
     }
   }
 
-  template(t: Token): void {
+  template(t) {
     if (!Array.isArray(t.v)) return;
-    for (const part of t.v as Array<string | { expr: string; pos: number }>) {
+    for (const part of t.v ) {
       if (!part || typeof part !== 'object' || typeof part.expr !== 'string') continue;
       this.interps.push([part.pos, part.pos + part.expr.length]);
       // foreign code inside an interpolation: "{js`new Date().getFullYear()`}"
@@ -1055,28 +1172,47 @@ class Builder {
   // ---------------------------------------------------------------- post-pass: references, calls, comments
 
   /** Index of the bracket that opens the one closing at token k. */
-  matchOpenBack(k: number): number { return matchOpenBackIn(this.tokens, k); }
+  matchOpenBack(k) { return matchOpenBackIn(this.tokens, k); }
 
   /** Start offset of the postfix chain whose last token is at index j (`a.b(c)[0]`). */
-  chainStart(j: number): number { return chainStartIn(this.tokens, j); }
+  chainStart(j) { return chainStartIn(this.tokens, j); }
 
-  collect(): void {
+  collect() {
     const toks = this.tokens;
-    const declAt = new Set<number>();
+    const declAt = new Set();
     for (const s of this.symbols) declAt.add(s.start);
     for (const s of this.symbols) if (s.importedName) declAt.add(s.importedName.start);
-    const skip = [...this.annotations, ...this.skipRanges].sort((x, y) => x[0] - y[0]);
-    const skipped = (off: number) => {
-      let lo = 0, hi = skip.length - 1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        if (skip[mid][1] <= off) lo = mid + 1;
-        else if (skip[mid][0] > off) hi = mid - 1;
-        else return true;
-      }
-      return skip.some(([a, b]) => a <= off && off < b);
+    const within = (ranges) => {
+      const sorted = [...ranges].sort((x, y) => x[0] - y[0]);
+      return (off) => {
+        let lo = 0, hi = sorted.length - 1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (sorted[mid][1] <= off) lo = mid + 1;
+          else if (sorted[mid][0] > off) hi = mid - 1;
+          else return true;
+        }
+        return sorted.some(([a, b]) => a <= off && off < b);
+      };
     };
-    const stack: Array<{ ch: string; call: boolean }> = [];
+    const inAnnotation = within(this.annotations);
+    const skipped = within(this.skipRanges);
+    // names bound inside a type shadow outer ones: `{[K in keyof T]: T[K]}`, `infer R`
+    const binders = [];
+    for (let k = 1; k + 1 < toks.length; k++) {
+      const t = toks[k];
+      if (t.t !== 'id' || !inAnnotation(t.s)) continue;
+      if (isOp(toks[k - 1], '[') && isKw(toks[k + 1], 'in')) {
+        let o = k - 2;
+        while (o >= 0 && !isOp(toks[o], '{')) o--;
+        if (o >= 0) binders.push({ name: t.v, start: toks[o].s, end: toks[this.matchClose(o)].e });
+      } else if (toks[k - 1]?.t === 'id' && toks[k - 1].v === 'infer') {
+        const ann = this.annotations.find(([x, y]) => x <= t.s && t.s < y);
+        if (ann) binders.push({ name: t.v, start: ann[0], end: ann[1] });
+      }
+    }
+    const boundLocally = (name, off) => binders.some((b) => b.name === name && b.start <= off && off < b.end);
+    const stack = [];
     let lastEnd = 0;
     for (let k = 0; k < toks.length; k++) {
       const t = toks[k];
@@ -1098,13 +1234,20 @@ class Builder {
       }
       if (t.t !== 'id') continue;
       if (prev && prev.t === 'op' && (prev.v === '.' || prev.v === '?.')) {
+        if (inAnnotation(t.s)) continue; // `np.ndarray` in a type
         this.members.push({
           name: t.v, start: t.s, end: t.e, dot: prev.s, objStart: this.chainStart(k - 2),
           write: !!next && next.t === 'op' && ASSIGN_OPS.has(next.v),
         });
         continue;
       }
-      if (declAt.has(t.s) || skipped(t.s) || t.v === '_') continue;
+      if (declAt.has(t.s) || t.v === '_') continue;
+      if (inAnnotation(t.s)) {
+        // names in types refer to classes, type aliases, interfaces and type parameters
+        if (isTypeNameToken(toks, k) && !boundLocally(t.v, t.s)) this.refs.push({ name: t.v, start: t.s, end: t.e, sym: null, write: false, type: true });
+        continue;
+      }
+      if (skipped(t.s)) continue;
       const top = stack[stack.length - 1];
       if (isOp(next, ':') && top && top.ch === '{' && (isOp(prev, '{') || isOp(prev, ','))) continue; // dict key
       if (isOp(next, '=') && top && top.ch === '(' && top.call) continue; // named argument
@@ -1117,18 +1260,18 @@ class Builder {
     if (!this.isSub) {
       for (const r of this.regions) {
         const code = this.src.slice(r.start, r.end);
-        let free: Set<string>;
-        let ftoks: Array<{ t: string; v: string; s: number; depth?: number }>;
+        let free;
+        let ftoks;
         try {
           // freeIdentifiers() has no JSX mode; for JSX the JSX-aware token stream is used as is
           // (only names that resolve to Krasl declarations are kept anyway)
           free = r.jsx ? new Set() : new Set(freeIdentifiers(r.lang, code));
-          ftoks = scanForeign(r.jsx ? (r.lang === 'ts' ? 'tsx' : 'jsx') : r.lang, code, 0).tokens as typeof ftoks;
+          ftoks = scanForeign(r.jsx ? (r.lang === 'ts' ? 'tsx' : 'jsx') : r.lang, code, 0).tokens ;
         } catch { continue; }
         if (r.jsx) {
           // components used as tags: <Header />, <Icons.Play />
           const tagRe = /<\/?\s*([A-Z][\w$]*)/g;
-          let tm: RegExpExecArray | null;
+          let tm;
           while ((tm = tagRe.exec(code))) {
             const off = r.start + tm.index + tm[0].length - tm[1].length;
             this.refs.push({ name: tm[1], start: off, end: off + tm[1].length, sym: null, write: false, foreign: true });
@@ -1152,14 +1295,15 @@ class Builder {
     this.members.push(...this.subMembers);
     this.calls.push(...this.subCalls);
     // resolve
-    for (const r of this.refs) r.sym = resolveFrom(this.root, r.name, r.start);
-    this.refs = this.refs.filter((r) => r.sym || !r.foreign).sort((x, y) => x.start - y.start);
+    for (const r of this.refs) r.sym = resolveFrom(this.root, r.name, r.start, !!r.type);
+    // unresolved names inside foreign code and types (builtin types, platform types) are not references
+    this.refs = this.refs.filter((r) => r.sym || (!r.foreign && !r.type)).sort((x, y) => x.start - y.start);
     this.members.sort((x, y) => x.start - y.start);
     this.calls.sort((x, y) => x.open - y.open);
   }
 
-  commentList: Array<[number, number, boolean]> = [];
-  comments(a: number, b: number): void {
+  commentList = [];
+  comments(a, b) {
     const s = this.src;
     let i = a;
     while (i < b) {
@@ -1180,18 +1324,18 @@ class Builder {
     }
   }
 
-  recordCall(k: number): void {
+  recordCall(k) {
     const toks = this.tokens;
     // `f?.(x)`: the callee is the token before `?.`
     const ci = isOp(toks[k - 1], '?.') ? k - 2 : k - 1;
     const prev = toks[ci];
     const close = this.matchClose(k);
-    const args: CallArg[] = [];
+    const args = [];
     let segStart = k + 1, depth = 0;
-    const flush = (end: number) => {
+    const flush = (end) => {
       if (end <= segStart) return;
       const a = toks[segStart], b = toks[end - 1];
-      const arg: CallArg = { start: a.s, end: b.e };
+      const arg = { start: a.s, end: b.e };
       if (a.t === 'id' && isOp(toks[segStart + 1], '=') && segStart + 1 < end) { arg.name = a.v; arg.nameStart = a.s; }
       if (isOp(a, '...')) arg.spread = true;
       args.push(arg);
@@ -1219,7 +1363,24 @@ class Builder {
   }
 }
 
-export function matchOpenBackIn(toks: Token[], k: number): number {
+const TYPE_WORDS = new Set(['keyof', 'typeof', 'readonly', 'infer']);
+// a type assertion ends at these (`x as int ?? 0`, `f(x as T, y)`, `c ? x as T : y`)
+const CAST_STOPS = [',', ')', ']', '}', '=', '?', '??', '==', '!=', '===', '!==', '<', '>', '<=', '>=', '+', '-', '*', '/', '%', '|>', '=>', ':', ';', '..', '..='];
+const CAST_KW_STOPS = ['and', 'or', 'if', 'else', 'for', 'in', 'is', 'not', 'as'];
+
+/** Is the identifier token at k, inside a type, a reference to a type (not a key or a binder)? */
+function isTypeNameToken(toks, k) {
+  const t = toks[k], prev = toks[k - 1], next = toks[k + 1];
+  if (TYPE_WORDS.has(t.v) && next && (next.t === 'id' || isOp(next, '(') || isOp(next, '[') || isOp(next, '{'))) return false;
+  if (isOp(next, ':') || isOp(next, '(')) return false; // object-type key, named parameter, method
+  if (isOp(next, '?') && isOp(toks[k + 2], ':')) return false; // optional key
+  if (isOp(next, '?') && isOp(toks[k + 2], '(')) return false; // optional method
+  if (isOp(prev, '[') && isKw(next, 'in')) return false; // mapped-type key
+  if (prev && prev.t === 'id' && prev.v === 'infer') return false;
+  return true;
+}
+
+export function matchOpenBackIn(toks, k) {
   let depth = 0;
   for (let j = k; j >= 0; j--) {
     const t = toks[j];
@@ -1231,7 +1392,7 @@ export function matchOpenBackIn(toks: Token[], k: number): number {
 }
 
 /** Start offset of the postfix chain whose last token is at index j (`a.b(c)[0]`). */
-export function chainStartIn(toks: Token[], j: number): number {
+export function chainStartIn(toks, j) {
   let k = j;
   for (let guard = 0; k >= 0 && guard < 500; guard++) {
     const t = toks[k];
@@ -1250,12 +1411,11 @@ export function chainStartIn(toks: Token[], j: number): number {
   return toks[Math.max(0, k)].s;
 }
 
-
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '**=', '//=', '??=']);
 const FORMAT_SPEC = /^(?:.?[<>=^])?[+\- ]?#?0?\d*[,_]?(?:\.\d+)?[bcdeEfFgGnosxX%]?$/;
 
 /** `price:.2f` -> `price` (same rule as the parser), keeping offsets of what remains. */
-export function stripFormatSpec(expr: string): string {
+export function stripFormatSpec(expr) {
   const trimmed = expr.trim();
   const ci = trimmed.lastIndexOf(':');
   if (ci <= 0) return expr;
@@ -1266,7 +1426,7 @@ export function stripFormatSpec(expr: string): string {
   return expr;
 }
 
-function scopeAtRoot(root: Scope, off: number): Scope {
+function scopeAtRoot(root, off) {
   let s = root;
   for (;;) {
     const child = s.children.find((c) => c.start <= off && off <= c.end && !(c.kind !== 'line' && off === c.start));
@@ -1275,9 +1435,10 @@ function scopeAtRoot(root: Scope, off: number): Scope {
   }
 }
 
-function resolveFrom(root: Scope, name: string, off: number): Sym | null {
-  let crossed = false; // inside a function body: outer names declared later are visible too
-  for (let s: Scope | null = scopeAtRoot(root, off); s; s = s.parent) {
+/** `anyOrder`: types are hoisted, so a name in a type sees every declaration of its scopes. */
+function resolveFrom(root, name, off, anyOrder = false) {
+  let crossed = anyOrder; // inside a function body: outer names declared later are visible too
+  for (let s = scopeAtRoot(root, off); s; s = s.parent) {
     for (let k = s.symbols.length - 1; k >= 0; k--) {
       const sym = s.symbols[k];
       if (sym.name === name && (crossed || sym.hoisted || sym.kind === 'parameter' || sym.start <= off)) return sym;
@@ -1287,7 +1448,12 @@ function resolveFrom(root: Scope, name: string, off: number): Sym | null {
   return null;
 }
 
-export function analyze(text: string): Analysis {
+/** The declaration a name in a type refers to (any declaration order). */
+export function resolveType(a, name, off) {
+  return resolveFrom(a.root, name, off, true) ?? undefined;
+}
+
+export function analyze(text) {
   const src = text.replace(/\r\n/g, '\n');
   const b = new Builder(src);
   b.run();
@@ -1297,7 +1463,7 @@ export function analyze(text: string): Analysis {
   b.strings.sort((x, y) => x[0] - y[0]);
   b.interps.sort((x, y) => x[0] - y[0]);
   b.regions.sort((x, y) => x.start - y.start);
-  const refsBySym = new Map<Sym, Ref[]>();
+  const refsBySym = new Map();
   for (const r of b.refs) {
     if (!r.sym) continue;
     let list = refsBySym.get(r.sym);
@@ -1311,14 +1477,14 @@ export function analyze(text: string): Analysis {
 }
 
 /** The declaration whose name is at `off`, or the declaration referenced there. */
-export function symbolAt(a: Analysis, off: number): { sym: Sym; ref?: Ref } | undefined {
+export function symbolAt(a, off) {
   for (const s of a.symbols) if (s.start <= off && off <= s.end && s.end > s.start && a.src.slice(s.start, s.end) === s.name) return { sym: s };
   const r = refAt(a, off);
   if (r && r.sym) return { sym: r.sym, ref: r };
   return undefined;
 }
 
-export function refAt(a: Analysis, off: number): Ref | undefined {
+export function refAt(a, off) {
   let lo = 0, hi = a.refs.length - 1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -1330,26 +1496,26 @@ export function refAt(a: Analysis, off: number): Ref | undefined {
   return undefined;
 }
 
-export function memberAt(a: Analysis, off: number): MemberRef | undefined {
+export function memberAt(a, off) {
   return a.members.find((m) => m.start <= off && off <= m.end);
 }
 
 // ------------------------------------------------------------------ queries
 
-export function offsetAt(a: Analysis, line: number, character: number): number {
+export function offsetAt(a, line, character) {
   if (line >= a.lineStarts.length) return a.src.length;
   const ls = a.lineStarts[Math.max(0, line)];
   const le = line + 1 < a.lineStarts.length ? a.lineStarts[line + 1] - 1 : a.src.length;
   return Math.min(ls + Math.max(0, character), le);
 }
 
-export function positionAt(a: Analysis, off: number): { line: number; character: number } {
+export function positionAt(a, off) {
   let lo = 0, hi = a.lineStarts.length - 1;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a.lineStarts[mid] <= off) lo = mid; else hi = mid - 1; }
   return { line: lo, character: off - a.lineStarts[lo] };
 }
 
-export function scopeAt(a: Analysis, off: number): Scope {
+export function scopeAt(a, off) {
   let s = a.root;
   for (;;) {
     const child = s.children.find((c) => c.start <= off && off <= c.end && !(c.kind !== 'line' && off === c.start));
@@ -1359,11 +1525,11 @@ export function scopeAt(a: Analysis, off: number): Scope {
 }
 
 /** Symbols visible at `off`, innermost first (later declarations shadow earlier ones). */
-export function visibleSymbols(a: Analysis, off: number): Sym[] {
-  const seen = new Set<string>();
-  const out: Sym[] = [];
+export function visibleSymbols(a, off) {
+  const seen = new Set();
+  const out = [];
   let crossed = false;
-  for (let s: Scope | null = scopeAt(a, off); s; s = s.parent) {
+  for (let s = scopeAt(a, off); s; s = s.parent) {
     for (let k = s.symbols.length - 1; k >= 0; k--) {
       const sym = s.symbols[k];
       if (seen.has(sym.name)) continue;
@@ -1376,24 +1542,24 @@ export function visibleSymbols(a: Analysis, off: number): Sym[] {
   return out;
 }
 
-export function resolve(a: Analysis, name: string, off: number): Sym | undefined {
+export function resolve(a, name, off) {
   return visibleSymbols(a, off).find((s) => s.name === name);
 }
 
-export function regionAt(a: Analysis, off: number): Region | undefined {
+export function regionAt(a, off) {
   // innermost (regions inside interpolations are pushed after their string)
-  let best: Region | undefined;
+  let best;
   for (const r of a.regions) if (r.start <= off && off <= r.end && (!best || r.end - r.start < best.end - best.start)) best = r;
   return best;
 }
 
-export function inInterpolation(a: Analysis, off: number): boolean {
+export function inInterpolation(a, off) {
   return a.interps.some(([s, e]) => s <= off && off <= e);
 }
 
 /** Is `off` inside string text (not inside an interpolation of that string)? */
-export function inString(a: Analysis, off: number): boolean {
-  let inner: [number, number] | undefined;
+export function inString(a, off) {
+  let inner;
   for (const r of a.strings) if (r[0] < off && off < r[1] && (!inner || r[1] - r[0] < inner[1] - inner[0])) inner = r;
   if (inner) {
     const [s, e] = inner;
@@ -1411,7 +1577,7 @@ export function inString(a: Analysis, off: number): boolean {
 }
 
 /** Index of the last token that starts before `off`. */
-export function tokenIndexBefore(a: Analysis, off: number): number {
+export function tokenIndexBefore(a, off) {
   let lo = 0, hi = a.tokens.length - 1, ans = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -1420,13 +1586,13 @@ export function tokenIndexBefore(a: Analysis, off: number): number {
   return ans;
 }
 
-export function tokenAt(a: Analysis, off: number): Token | undefined {
+export function tokenAt(a, off) {
   const k = tokenIndexBefore(a, off + 1);
   const t = a.tokens[k];
   return t && t.s <= off && off < t.e ? t : undefined;
 }
 
-export function inComment(a: Analysis, off: number): boolean {
+export function inComment(a, off) {
   const k = tokenIndexBefore(a, off);
   const prev = a.tokens[k];
   if (prev && prev.e > off) return false; // inside a token
@@ -1439,7 +1605,7 @@ export function inComment(a: Analysis, off: number): boolean {
   return /#(?!\[)/.test(lastLine.replace(/#\[[\s\S]*?\]#/g, ''));
 }
 
-export function wordAt(a: Analysis, off: number): { word: string; start: number; end: number } | undefined {
+export function wordAt(a, off) {
   const re = /[A-Za-z0-9_$À-￿]/;
   let s = off, e = off;
   while (s > 0 && re.test(a.src[s - 1])) s--;
@@ -1449,7 +1615,7 @@ export function wordAt(a: Analysis, off: number): { word: string; start: number;
 }
 
 /** Members of a class, including inherited ones from classes in the same document. */
-export function classMembers(a: Analysis, cls: Sym, seen = new Set<Sym>()): Sym[] {
+export function classMembers(a, cls, seen = new Set()) {
   if (seen.has(cls)) return [];
   seen.add(cls);
   const out = [...cls.children];
@@ -1460,22 +1626,13 @@ export function classMembers(a: Analysis, cls: Sym, seen = new Set<Sym>()): Sym[
   return out;
 }
 
-export function enclosingClassAt(a: Analysis, off: number): Sym | undefined {
-  for (let s: Scope | null = scopeAt(a, off); s; s = s.parent) if (s.kind === 'class' && s.owner) return s.owner;
+export function enclosingClassAt(a, off) {
+  for (let s = scopeAt(a, off); s; s = s.parent) if (s.kind === 'class' && s.owner) return s.owner;
   return undefined;
 }
 
-export interface CallContext {
-  callee: string;
-  /** object of a method call (`self`, a module alias), if any */
-  object?: string;
-  activeParameter: number;
-  namedArg?: string;
-  openOffset: number;
-}
-
 /** The call whose argument list contains `off`, if any. */
-export function callContext(a: Analysis, off: number): CallContext | undefined {
+export function callContext(a, off) {
   const toks = a.tokens;
   let k = tokenIndexBefore(a, off);
   let depth = 0;
@@ -1490,10 +1647,10 @@ export function callContext(a: Analysis, off: number): CallContext | undefined {
         if (t.v !== '(') return undefined;
         const callee = toks[k - 1];
         if (!callee || callee.t !== 'id') return undefined;
-        let object: string | undefined;
+        let object;
         if (isOp(toks[k - 2], '.') && isName(toks[k - 3])) object = String(toks[k - 3].v);
         // named argument in the current segment: `f(a, sep=|`
-        let namedArg: string | undefined;
+        let namedArg;
         const first = toks[(segStart >= 0 ? segStart : k) + 1];
         const eq = toks[(segStart >= 0 ? segStart : k) + 2];
         if (first && first.t === 'id' && isOp(eq, '=') && eq.e <= off) namedArg = first.v;

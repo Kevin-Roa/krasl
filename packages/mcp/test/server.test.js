@@ -72,6 +72,19 @@ describe('krasl-mcp (default config)', () => {
     assert.match(r.content[0].text, /main\.krasl:3:1: error/);
   });
 
+  test('krasl_check reports type errors with a code', async () => {
+    const source = 'fn area(w: num, h: num) -> num => w * h\nprint(area(2, "3"))\n';
+    const r = await call(client, 'krasl_check', { source });
+    assert.equal(r.structuredContent.ok, false);
+    const [d] = r.structuredContent.diagnostics;
+    assert.equal(d.code, 'arg-type');
+    assert.equal(d.line, 2);
+    assert.match(d.message, /Argument of type 'str' is not assignable to parameter of type 'num'/);
+    assert.match(r.content[0].text, /main\.krasl:2:15: error: .* \(arg-type\)/);
+    const off = await call(client, 'krasl_check', { source, type_check: 'off' });
+    assert.equal(off.structuredContent.ok, true);
+  });
+
   test('krasl_check reports syntax errors', async () => {
     const r = await call(client, 'krasl_check', { source: 'fn broken(a {\n  a + 1\n' });
     assert.equal(r.structuredContent.ok, false);

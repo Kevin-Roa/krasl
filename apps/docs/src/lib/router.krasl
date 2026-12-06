@@ -1,5 +1,6 @@
 # A tiny hash router: #/docs/language/strings -> {parts: ["docs", "language", "strings"], query}
 use js "react" {useState, useEffect}
+use ts "../types.ts" { type Route }
 
 fn current() -> Route {
   let h = location.hash.replace(RegExp(`^#/?`), "")

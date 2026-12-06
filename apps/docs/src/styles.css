@@ -225,6 +225,11 @@ a.icon-btn:hover { color: var(--ink) !important; }
 .step-n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 700; }
 .step .code { margin: 0; }
 
+.typed { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 24px; align-items: start; }
+.typed .code { margin: 0; }
+.typed-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; color: var(--ink-2); font-size: 14.5px; }
+.typed-points b { display: block; color: var(--ink); font-size: 15.5px; margin-bottom: 2px; }
+
 .showcase { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home .more { margin: 16px 0 0; font-weight: 600; }
 
@@ -343,7 +348,7 @@ a.icon-btn:hover { color: var(--ink) !important; }
   .toc { display: none; }
   .ladder { grid-template-columns: repeat(3, 1fr); }
   .features, .tools { grid-template-columns: 1fr 1fr; }
-  .steps { grid-template-columns: minmax(0, 1fr); }
+  .steps, .typed { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .hero { grid-template-columns: minmax(0, 1fr); padding-top: 36px; gap: 28px; }

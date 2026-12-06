@@ -42,6 +42,9 @@ function langError(msg) { const e = new Error(`krasl config: ${msg}`); e.name = 
  */
 export function normalizeConfig(raw) {
   const out = { ...(raw || {}) };
+  if (raw && raw.typeCheck != null && !['off', 'basic', 'strict'].includes(raw.typeCheck)) {
+    throw langError("`typeCheck` must be 'off', 'basic' or 'strict'");
+  }
   const langs = {};
   const src = raw && raw.languages;
   if (src != null) {

@@ -1,6 +1,6 @@
 # AI agents (MCP)
 
-[`@krasl/mcp`](https://www.npmjs.com/package/@krasl/mcp) is a [Model Context Protocol](https://modelcontextprotocol.io) server that helps AI agents write Krasl well. It lets them check and compile code, run it, search these docs and read the example programs.
+[`@krasl/mcp`](https://www.npmjs.com/package/@krasl/mcp) is a [Model Context Protocol](https://modelcontextprotocol.io) server that helps AI agents write Krasl well. It lets them check and type-check code, compile it, run it, search these docs and read the example programs.
 
 ## Setup
 
@@ -28,7 +28,7 @@ VS Code uses `.vscode/mcp.json` with a `"servers"` key and `"type": "stdio"`. On
 
 | tool | what it does |
 |---|---|
-| `krasl_check` | Parses and compiles without running. Returns diagnostics with a 1-based line and column, a code frame and a fix hint for common mistakes. |
+| `krasl_check` | Parses, compiles and [type-checks](types.md) without running. Returns diagnostics with a 1-based line and column, a code frame and a fix hint for common mistakes, and a `code` for type errors. The optional `type_check` argument picks `basic` (default), `strict` or `off`. |
 | `krasl_compile` | Returns the generated JavaScript ES module. `target: "browser"` compiles for the browser runtime. |
 | `krasl_run` | Runs a program in a separate Node.js process and returns stdout, stderr and the exit code. |
 | `krasl_docs` | Searches these docs, reads a page or section, or lists the pages. |

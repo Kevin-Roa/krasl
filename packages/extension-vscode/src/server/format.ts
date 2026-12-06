@@ -8,8 +8,7 @@
 // Lines that start inside a multi-line string, an embedded foreign block/line or a block comment
 // are never touched, and trailing whitespace is kept on lines that end inside one. Indentation
 // is computed from tokens only, so formatting twice gives the same result.
-import type { Analysis } from './analyzer';
-import { positionAt } from './analyzer';
+import { type Analysis, positionAt } from '@krasl/krasl/types';
 import type { Token } from 'krasl-lexer';
 
 export interface LineEdit { line: number; startChar: number; endChar: number; text: string }

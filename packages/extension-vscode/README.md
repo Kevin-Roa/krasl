@@ -6,16 +6,17 @@ Language support for [Krasl](https://github.com/Kevin-Roa/krasl), the polyglot s
 
 ### Language server
 
-The server keeps working on half-typed code. Only the compile errors come from the compiler. Every other feature uses a forgiving analysis built on the compiler's own lexer (it recovers from errors), plus type inference that parses one expression at a time with the compiler's parser.
+The server keeps working on half-typed code. Compile errors come from the compiler. Everything else comes from the Krasl type system in `@krasl/krasl/types`: a forgiving analysis built on the compiler's own lexer (it recovers from errors), plus type inference that parses one expression at a time with the compiler's parser. The diagnostics are the ones `krasl check` prints.
 
-**Types (inferred).** Krasl stays dynamically typed; the editor infers what it can and says `unknown` otherwise:
+**Types.** Annotations, `type` aliases, interfaces and generics are optional (see the [Type system](https://github.com/Kevin-Roa/krasl/blob/main/apps/docs/content/types.md)). The editor uses them and infers the rest, saying `unknown` when it can't tell:
 
 - literals, operators (`+` on strings, lists and dicts; `/` gives `float`, `//` gives `int`), the prelude (`len` → `int`, `sorted(xs)` → `list[...]`, `keys` → `list[str]`, ...)
 - dict literals become shapes (`{name: str, age: int}`, whose keys complete after `.`), lists get an element type, list comprehensions and `xs.map(x => ...)` too
 - calls to your functions (return types come from `=> expr` bodies, the last expression of a block, and `return`s), `async fn` returns a `Promise`
 - class instances: fields from class fields, `init(self.x)` and `self.x = ...`, methods, inherited members
 - loop variables (`for i, x in xs`), destructuring (`let {name} = person`, `let [a, b] = pair`), lambda parameters of `map`/`filter`/`sorted(key=)`/..., match bindings
-- Krasl's optional annotations (`let n: int`, `fn dot(a: number[]) -> num`) win over inference
+- Krasl's optional annotations (`let n: int`, `fn dot(a: number[]) -> num`, `p: Point`) win over inference, and generic calls are inferred (`first([1, 2])` is `int?`)
+- hovering a name shows its type where it is used, narrowed by `if x != nil`, `x is str`, discriminants and early returns
 - JavaScript globals, typed from TypeScript's own library declarations (see below)
 
 **Features:**
@@ -23,9 +24,10 @@ The server keeps working on half-typed code. Only the compile errors come from t
 - **Diagnostics:**
   - compile errors from the real compiler
   - unused variables, functions and imports, shown faded
-  - type checks (`krasl.typeCheck`), deliberately conservative: in `basic` mode they only flag calling something that is certainly not a function, passing too many arguments to a Krasl function, and members that do not exist on a dict literal (that never escapes) or a Krasl class instance. `strict` adds undeclared names, missing and unknown named arguments, and unknown members of strings and lists. The test suite checks that `basic` reports nothing on every `.krasl` program in this repository.
+  - type errors (`krasl.typeCheck`), the same as `krasl check`: values that don't match their declared types, wrong arguments, missing and excess properties, possibly-`nil` members, impossible operators and comparisons, bad `as` assertions, `implements` and missing returns. `basic` reports only what is certainly wrong; `strict` adds undeclared names, possibly-`nil` values everywhere, and more. The test suite checks that `basic` reports nothing on every `.krasl` program in this repository.
 - **Completion:**
   - names in scope, the prelude, keywords, language tags and snippets
+  - in type positions (`let x: |`, `-> |`, `as |`): classes, type aliases, interfaces, type parameters, builtin and JavaScript types
   - members after `.`, based on the inferred type: dict keys, class fields and methods, Krasl's Python-style string methods (`upper`, `startswith`, `lines`, ...) plus JavaScript string/array/number methods, module exports, JS globals (`Math.`, `console.`, `JSON.`, `Object.`, `document.`, `process.`)
   - JavaScript globals (`Math`, `JSON`, `fetch`, `setTimeout`, `Promise`, `document`, `process`, ...)
   - paths in `use "./..."` (Krasl, Python, R, Lua, JS files next to the document) and npm package names under `node_modules` for `use js "..."`
@@ -34,7 +36,7 @@ The server keeps working on half-typed code. Only the compile errors come from t
 - **Inlay hints:** inferred types after `let`/`var` names without annotation, parameter names at call sites. Both can be turned off.
 - **Go to definition**, **find all references**, **document highlights** (read/write), and **rename** (with a preview of what changes). These work across `.krasl` files in the workspace: an exported name is followed into every file that imports it (`use "./x" { name }`) or uses it as `alias.name`. Class members are followed through `self.x` and typed receivers. Names read by embedded code (`py { print(total) }`) count as references and are renamed too. Built-ins and JavaScript globals cannot be renamed.
 - **Call hierarchy** (incoming and outgoing calls), **document outline**, and **workspace symbols** (Ctrl+T).
-- **Semantic highlighting:** parameters, functions, classes, methods, properties, builtins and JS globals (`defaultLibrary`), names defined by embedded code (`foreign`), and `let` bindings marked `readonly` (they cannot be reassigned; `var` can).
+- **Semantic highlighting:** parameters, functions, classes, methods, properties, type aliases, interfaces, type parameters, builtin types, builtins and JS globals (`defaultLibrary`), names defined by embedded code (`foreign`), and `let` bindings marked `readonly` (they cannot be reassigned; `var` can).
 - **Folding** (blocks, embedded blocks, multi-line strings, comments, groups of `use` lines) and **smart selection** (expand/shrink by word, string, brackets, block, statement).
 - **Code actions:**
   - change `let` to `var` when a `let` is reassigned
@@ -48,7 +50,7 @@ The server keeps working on half-typed code. Only the compile errors come from t
 
 #### JavaScript globals
 
-Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.mjs` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. Run `npm run globals` to regenerate it; the result is checked in as `src/server/js-globals.json`.
+Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.mjs` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.js`); run `npm run globals -w @krasl/krasl` to regenerate it.
 
 ### Embedded languages (request forwarding)
 
@@ -127,18 +129,16 @@ npm run install-local -w @krasl/extension-vscode  # code --install-extension <vs
 - **Sources.**
   - `src/client/extension.ts`: starts the server and does the request forwarding.
   - `src/server/server.ts`: LSP handlers.
-  - `src/server/analyzer.ts`: tokens, scopes, declarations, references, calls.
-  - `src/server/types.ts`: type inference (and `jsglobals.ts` + `js-globals.json`, the JavaScript globals catalog).
+  - analysis, type inference and type checking come from `@krasl/krasl/types` (`packages/krasl/src/types`), shared with `krasl check` and the MCP server.
   - `src/server/navigation.ts`: references, rename, call hierarchy, workspace symbols; `workspace.ts`: the index of workspace `.krasl` files.
-  - `src/server/checks.ts`: unused and type diagnostics, inlay hints, code actions.
+  - `src/server/checks.ts`: unused-declaration hints, inlay hints, code actions.
   - `src/server/structure.ts`: semantic tokens, folding, selection ranges; `format.ts`: the formatter.
   - `src/server/embedded.ts`: virtual documents for embedded code.
-  - `src/server/builtins.ts`: prelude docs.
 - **Bundling.** esbuild bundles the client and the server, and includes `@krasl/krasl`'s compiler in the server, so the `.vsix` has no runtime dependencies.
 - **Grammar.** `syntaxes/krasl.tmLanguage.json` is generated by `scripts/build-grammar.mjs`, which also writes the `embeddedLanguages` map in `package.json`. Edit the script, then run `npm run grammar`. `npm run grammar:check` fails when the generated files are stale.
 - **Tests:**
   - `test/grammar.test.mjs` tokenizes snippets, plus every `.krasl` file in the repo, with shiki's copy of `vscode-textmate` and the Oniguruma engine, so it uses the same regex engine as VS Code.
   - `test/server.test.mjs` starts `dist/server.js` over stdio and checks diagnostics, completion, hover, definition (also across files), signature help, symbols, embedded documents, and robustness on garbage input.
-  - `test/features.test.mjs` covers references and rename across files, highlights, inferred types, member completion, JS globals, inlay hints, semantic tokens, folding, selection ranges, unused and type diagnostics (including zero warnings on every `.krasl` program in the repository), code actions, formatting, links, code lens, call hierarchy, workspace symbols and `use` path completion.
+  - `test/features.test.mjs` covers references and rename across files, highlights, inferred types, member completion, JS globals, inlay hints, semantic tokens, folding, selection ranges, unused and type diagnostics (including zero errors and warnings on every `.krasl` program in the repository), the type system's hovers, type-position completion, navigation and rename of types, code actions, formatting, links, code lens, call hierarchy, workspace symbols and `use` path completion.
 - **Packaging.** `vsce` refuses scoped package names. `scripts/package.mjs` therefore copies only the files listed in `.vscodeignore` (dist, syntaxes, language configuration, icons, README, LICENSE) into a temporary folder. It writes a `package.json` there named `krasl-vscode`, without scripts or dependencies, and runs `vsce package --no-dependencies`.
 - **Debugging the server.** In a dev build, the server accepts an inspector on port 6009 when the extension runs in debug mode.
