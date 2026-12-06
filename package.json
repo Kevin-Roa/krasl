@@ -1,6 +1,7 @@
 {
   "name": "krasl-monorepo",
   "private": true,
+  "packageManager": "npm@10.9.4",
   "type": "module",
   "description": "Krasl: a polyglot scripting language that fuses JavaScript, TypeScript, Python, R and Lua",
   "workspaces": [
@@ -9,11 +10,11 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w packages --if-present",
-    "test": "npm run build && npm test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
-    "docs:dev": "npm run dev -w @krasl/docs",
-    "docs:build": "npm run build -w @krasl/docs",
+    "build": "turbo run build --filter=!@krasl/docs",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "docs:dev": "turbo run dev --filter=@krasl/docs --",
+    "docs:build": "turbo run build --filter=@krasl/docs --",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "release": "npm run build && changeset publish"
@@ -26,6 +27,7 @@
     "@changesets/changelog-github": "^2.0.1",
     "@changesets/cli": "^3.1.0",
     "@types/node": "^26.6.11",
+    "turbo": "^2.11.13",
     "typescript": "^7.0.2",
     "zod": "^4.6.7"
   }

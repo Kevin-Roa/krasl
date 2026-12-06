@@ -175,7 +175,7 @@ src/hosts/                Python and R host programs serving the bridge protocol
 test/                     unit, fixture and example tests
 ```
 
-Root scripts: `npm run build` builds every package, `npm test` builds and runs every workspace's tests, `npm run docs:dev` / `docs:build` run the site, and `npm run changeset` records a release note.
+The root npm scripts use Turborepo to run workspace tasks. Use `npm run build` to build the packages, `npm test` to run workspace tests, `npm run typecheck` to check types, and `npm run docs:dev` or `npm run docs:build` for the site. Use `npm run changeset` to record a release note.
 
 ## Contributing
 

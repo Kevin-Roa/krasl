@@ -57,6 +57,7 @@
   },
   "devDependencies": {
     "@farmfe/core": "^2.0.1",
+    "@krasl/krasl": "^0.2.0",
     "@rsbuild/core": "^2.3.8",
     "@rspack/core": "^2.3.6",
     "esbuild": "^0.28.2",

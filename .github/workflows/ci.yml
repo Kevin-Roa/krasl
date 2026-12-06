@@ -48,9 +48,7 @@ jobs:
         run: Rscript -e 'install.packages("jsonlite", repos = "https://cloud.r-project.org")'
 
       - run: npm ci
-      - run: npm run build
-      - run: npm run typecheck --if-present
-      - run: npm test
+      - run: npx --no-install turbo run typecheck test
 
   docs:
     name: docs build
@@ -72,7 +70,6 @@ jobs:
           use-public-rspm: true
       - run: Rscript -e 'install.packages("jsonlite", repos = "https://cloud.r-project.org")'
       - run: npm ci
-      - run: npm run build
       - run: npm run docs:build
       - uses: actions/upload-artifact@v5
         with:

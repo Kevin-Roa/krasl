@@ -34,15 +34,17 @@ Python and R are optional. Tests that need a missing toolchain are skipped, not 
 git clone https://github.com/Kevin-Roa/krasl.git
 cd krasl
 npm install        # installs and links every workspace
-npm run build      # builds all packages (plugins need this before they can be used)
+npm run build      # builds the library, plugins, MCP server, and extension
 npm test           # builds, then runs every workspace's tests
 ```
+
+Turborepo schedules builds, tests, type checks, and the docs dev server across the npm workspaces. Build artifacts and type-check results use Turbo's local cache. Tests run against the installed interpreters on each invocation, and docs builds rerun the example programs to capture their output.
 
 Run the CLI from the checkout with `node packages/krasl/bin/krasl.js app.krasl`, or `npm link -w @krasl/krasl` to get a global `krasl`.
 
 ## Working on a package
 
-All commands run from the repository root. `-w` picks the workspace.
+All commands run from the repository root. Use `npx turbo run test --filter=@krasl/unplugin` to run one workspace's tests with the builds they need. npm's `-w` option runs a workspace script directly.
 
 | Package | Build | Test | Notes |
 |---|---|---|---|
@@ -55,11 +57,10 @@ All commands run from the repository root. `-w` picks the workspace.
 
 ### Type checking
 
-The packages are plain JavaScript (ES modules), type-checked by TypeScript through JSDoc (`checkJs`); nothing is compiled. Run it after a build:
+The packages are plain JavaScript (ES modules), type-checked by TypeScript through JSDoc (`checkJs`). Turborepo builds the adapters before checking their generated declarations.
 
 ```sh
-npm run build        # the plugin type tests read the generated packages/plugin-*/dist/index.d.ts
-npm run typecheck    # runs every workspace's `typecheck` script (CI does this too)
+npm run typecheck
 ```
 
 - `tsconfig.base.json` holds the shared strict settings. Each workspace has its own `tsconfig.json` (`packages-internal/unplugin`'s also covers the `packages/plugin-*/src` files, and `apps/docs`'s covers `vite.config.js`).
@@ -100,7 +101,6 @@ The type system lives in `packages/krasl/src/types` and is exported as `@krasl/k
 ### The docs site
 
 ```sh
-npm run build        # the site uses @krasl/plugin-vite from the workspace
 npm run docs:dev     # http://localhost:5173
 npm run docs:build   # static output in apps/docs/dist
 ```
