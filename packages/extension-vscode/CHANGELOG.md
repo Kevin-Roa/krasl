@@ -1,5 +1,11 @@
 # @krasl/extension-vscode
 
+## 0.3.0
+
+### Minor Changes
+
+- [#3](https://github.com/Kevin-Roa/krasl/pull/3) [`d02ca09`](https://github.com/Kevin-Roa/krasl/commit/d02ca0920c3f54fb089de42c491eab5dcc378cdc) Thanks [@Kevin-Roa](https://github.com/Kevin-Roa)! - The language server runs on the Krasl type system from `@krasl/krasl/types`, the same checker as `krasl check`. You get type errors as you type, hovers that show narrowed types and expand type aliases and interfaces, completion in type positions, go to definition / references / rename for names in types, semantic tokens and highlighting for `type`, `interface`, type parameters and builtin types, a quick fix that imports types with `type`, and snippets for `type`, `interface` and generic functions.
+
 ## 0.2.0
 
 ### Minor Changes

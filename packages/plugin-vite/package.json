@@ -1,6 +1,6 @@
 {
   "name": "@krasl/plugin-vite",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Import Krasl (.krasl) modules in Vite",
   "type": "module",
   "main": "./dist/index.js",
@@ -35,7 +35,7 @@
     "unplugin": "^3.0.0"
   },
   "peerDependencies": {
-    "@krasl/krasl": "^0.2.0",
+    "@krasl/krasl": "^0.3.0",
     "vite": "*"
   },
   "peerDependenciesMeta": {
@@ -44,6 +44,6 @@
     }
   },
   "devDependencies": {
-    "@krasl/unplugin": "0.1.1"
+    "@krasl/unplugin": "0.1.2"
   }
 }

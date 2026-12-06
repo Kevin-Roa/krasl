@@ -1,6 +1,6 @@
 {
   "name": "@krasl/unplugin",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Shared unplugin implementation behind the @krasl/plugin-* packages (internal, not published)",
   "type": "module",
@@ -53,7 +53,7 @@
     "unplugin": "^3.0.0"
   },
   "peerDependencies": {
-    "@krasl/krasl": "^0.2.0"
+    "@krasl/krasl": "^0.3.0"
   },
   "devDependencies": {
     "@farmfe/core": "^2.0.1",
