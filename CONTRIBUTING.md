@@ -10,7 +10,7 @@ Krasl is an npm-workspaces monorepo. Everything published lives under the `@kras
 
 | Path | Package | Published | What it is |
 |---|---|---|---|
-| `packages/krasl` | `@krasl/krasl` | npm | The language: lexer, parser, compiler, Node and browser runtimes, the Python/R host scripts, and the `krasl` CLI |
+| `packages/krasl` | `@krasl/krasl` | npm | The language: lexer, parser, compiler, the type system (`src/types`), Node and browser runtimes, the Python/R host scripts, and the `krasl` CLI |
 | `packages-internal/unplugin` | `@krasl/unplugin` | no (private) | Shared bundler-plugin implementation built on [unplugin](https://github.com/unjs/unplugin) |
 | `packages/plugin-vite`, `plugin-rollup`, `plugin-rolldown`, `plugin-webpack`, `plugin-rspack`, `plugin-rsbuild`, `plugin-esbuild`, `plugin-farm` | `@krasl/plugin-*` | npm | One thin adapter package per bundler, with `@krasl/unplugin` inlined at build time |
 | `packages/mcp` | `@krasl/mcp` | npm | Model Context Protocol server: lets AI agents run, check and compile Krasl and read the docs |
@@ -81,6 +81,14 @@ which bundles `src/index.js` with esbuild, **inlining `@krasl/unplugin`**, and w
 - after changing `packages-internal/unplugin`, run `npm run build` before trying a plugin in another project;
 - a change there affects all eight plugins, so its changeset should name the `@krasl/plugin-*` packages (they are released together anyway).
 
+### The type system
+
+The type system lives in `packages/krasl/src/types` and is exported as `@krasl/krasl/types` (and `@krasl/krasl/types/node`). It is tooling: the compiler only parses annotations into a type AST (`parseType` in `src/compiler/parser.js`) and erases them, and the runtimes never import it. `krasl check`, the language server and the MCP server all run the same checker, so a change there shows up in all three. [Architecture](apps/docs/content/architecture.md#the-type-system) describes the modules.
+
+- Keep `basic` mode free of false positives: it may only report what is certainly wrong. Anything dynamic (foreign values, unannotated parameters, JSON) must stay `any` / `unknown`, which checks never act on.
+- `src/types/js-globals.js` (JavaScript's types, used for member checks and completion) is generated from TypeScript's lib files and `@types/node`: `npm run globals -w @krasl/krasl`.
+- New syntax needs a case in `test/compiler.test.js` (it parses and is erased), and new checks need cases in `test/types.test.js` that show both what is reported and what is not.
+
 ### The VS Code extension
 
 - **Debug:** open `packages/extension-vscode` in VS Code and press **F5** ("Run Extension"). This opens an Extension Development Host with the extension loaded. Open any `.krasl` file to try it.
@@ -113,7 +121,7 @@ Choose the packages, the bump type (on `0.x`, use `minor` for breaking changes a
 
 - Branch off `main` and keep PRs focused. Unrelated refactors belong in separate PRs.
 - Write commit subjects in the imperative mood, under about 72 characters, optionally prefixed with the area: `compiler: support slice steps`, `runtime/r: fix NA in data frames`, `plugin: handle Farm roots`.
-- Add tests: compiler unit tests in `packages/krasl/test/compiler.test.js`, end-to-end programs in `packages/krasl/test/fixtures/`, and bundler cases in `packages-internal/unplugin/test/`. A new example in `examples/` is tested automatically.
+- Add tests: compiler unit tests in `packages/krasl/test/compiler.test.js`, type system tests in `packages/krasl/test/types.test.js`, end-to-end programs in `packages/krasl/test/fixtures/`, and bundler cases in `packages-internal/unplugin/test/`. A new example in `examples/` is tested automatically, and `krasl check` must report nothing on it in basic mode (the language server tests enforce this for every `.krasl` file in the repository).
 - Make sure `npm test` and `npm run typecheck` pass. CI runs on Linux, macOS and Windows with Node 20/22/24, and with Python and R on Linux.
 - Changes to the runtime bridge, the host scripts, the bundler plugin or the playground should keep [SECURITY.md](SECURITY.md) in mind. Report vulnerabilities privately as described there, never in a public issue or PR.
 

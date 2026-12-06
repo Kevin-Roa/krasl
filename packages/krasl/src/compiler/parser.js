@@ -13,6 +13,7 @@ const BINARY_PREC = {
   'and': 5, '&&': 5,
   // 6: prefix `not`
   '==': 7, '!=': 7, '===': 7, '!==': 7, '<': 7, '>': 7, '<=': 7, '>=': 7, 'is': 7, 'in': 7, 'not in': 7, 'is not': 7,
+  'as': 7.5, 'satisfies': 7.5,
   '|': 8, '^': 9, '&': 10,
   '..': 11, '..=': 11,
   '+': 12, '-': 12,
@@ -31,6 +32,9 @@ export class Parser {
     this.src = this.lx.src;
     this.parenStack = [false];
     this.posOffset = opts.posOffset || 0;
+    this.prevEnd = 0; // end offset of the last consumed token
+    this.typeMode = 'annotation'; // 'expr' after `as` / `satisfies`: a `?` may be a ternary
+    this.inExtendsClause = false; // `A extends B ? X : Y`: `?` ends B
     this.tok = this.lx.next();
   }
 
@@ -39,7 +43,7 @@ export class Parser {
   error(msg, tok = this.tok) {
     return new KraslSyntaxError(msg, this.file, tok.line, tok.col, this.src);
   }
-  advance() { const t = this.tok; this.tok = this.lx.next(); return t; }
+  advance() { const t = this.tok; this.prevEnd = t.e; this.tok = this.lx.next(); return t; }
   is(t, v) { return this.tok.t === t && (v === undefined || this.tok.v === v); }
   isOp(v) { return this.tok.t === 'op' && this.tok.v === v; }
   isKw(v) { return this.tok.t === 'kw' && this.tok.v === v; }
@@ -58,8 +62,8 @@ export class Parser {
     throw this.error(`expected ${what} but found '${this.tok.v ?? this.tok.t}'`);
   }
   node(type, tok, props) { return { type, line: tok.line, col: tok.col, pos: tok.s, ...props }; }
-  save() { return { tok: this.tok, lx: this.lx.save(), ps: this.parenStack.slice() }; }
-  restore(s) { this.tok = s.tok; this.lx.restore(s.lx); this.parenStack = s.ps; }
+  save() { return { tok: this.tok, lx: this.lx.save(), ps: this.parenStack.slice(), pe: this.prevEnd }; }
+  restore(s) { this.tok = s.tok; this.lx.restore(s.lx); this.parenStack = s.ps; this.prevEnd = s.pe; }
 
   withParens(val, fn) {
     this.parenStack.push(val);
@@ -156,6 +160,9 @@ export class Parser {
           return this.node('Defer', t, { body });
         }
       }
+    }
+    if (t.t === 'id' && (t.v === 'type' || t.v === 'interface') && this.peekTypeDecl()) {
+      return t.v === 'type' ? this.parseTypeAlias() : this.parseInterface();
     }
     if (t.t === 'foreign' && (t.v.mode === 'block' || t.v.mode === 'line')) {
       // statement-level foreign code, unless it's used as the head of an expression (e.g. `py`x` + 1`)
@@ -268,25 +275,374 @@ export class Parser {
     throw this.error(`expected ${what}`);
   }
 
-  // loose type annotations (ignored at runtime): Name, Name[T, U], A | B, T?, fn(a) -> b, [T], {k: T}
-  parseType() {
-    const parseOne = () => {
-      if (this.eatOp('[')) { this.withParens(true, () => { while (!this.isOp(']')) { this.parseType(); if (!this.eatOp(',')) break; } this.expectOp(']'); }); }
-      else if (this.eatOp('{')) { this.withParens(true, () => { while (!this.isOp('}')) { this.expectIdentOrKw('key'); if (this.eatOp(':')) this.parseType(); if (!this.eatOp(',')) break; } this.expectOp('}'); }); }
-      else if (this.eatOp('(')) { this.withParens(true, () => { while (!this.isOp(')')) { this.parseType(); if (!this.eatOp(',')) break; } this.expectOp(')'); }); if (this.eatOp('->')) this.parseType(); }
-      else if (this.isKw('fn')) { this.advance(); this.expectOp('('); this.withParens(true, () => { while (!this.isOp(')')) { this.parseType(); if (!this.eatOp(',')) break; } this.expectOp(')'); }); if (this.eatOp('->')) this.parseType(); }
-      else if (this.tok.t === 'str' || this.tok.t === 'num') this.advance();
-      else {
-        this.expectIdentOrKw('type');
-        while (this.eatOp('.')) this.expectIdentOrKw('type');
-        if (this.isOp('[') && !this.tok.nl) { this.advance(); this.withParens(true, () => { while (!this.isOp(']')) { this.parseType(); if (!this.eatOp(',')) break; } this.expectOp(']'); }); }
-      }
-      this.eatOp('?');
-    };
+  // ---------- types ----------
+  // Type annotations parse to a type AST: `T*` nodes with `pos` / `end` offsets. Codegen erases
+  // them; the type checker (src/types) reads them. Generic arguments are written in brackets:
+  // `list[int]`, `dict[str, int]`, `Box[T]`.
+  //
+  //   type    := union ('extends' union '?' type ':' type)?          conditional type
+  //   union   := '|'? inter ('|' inter)*
+  //   inter   := '&'? prefix ('&' prefix)*
+  //   prefix  := 'keyof' prefix | 'readonly' prefix | 'infer' NAME | 'typeof' NAME('.' NAME)* | postfix
+  //   postfix := primary ('[' ']' | '[' type ']' | '?')*               array, indexed access, optional
+  //   primary := NAME('.' NAME)* ('[' type, ... ']')? | literal | '(' type ')' | fn type | tuple | object
+
+  /** Parse a type annotation. The top node also gets `text`, the annotation's source. */
+  parseType(mode = 'annotation') {
     const start = this.tok.s;
-    parseOne();
-    while (this.isOp('|') && !this.tok.nl) { this.advance(); parseOne(); }
-    return this.src.slice(start, this.tok.s).trim();
+    const prevMode = this.typeMode, prevExt = this.inExtendsClause;
+    this.typeMode = mode;
+    this.inExtendsClause = false;
+    try {
+      const node = this.parseTypeCond();
+      node.text = this.src.slice(start, this.prevEnd);
+      return node;
+    } finally { this.typeMode = prevMode; this.inExtendsClause = prevExt; }
+  }
+
+  /** Inside brackets of a type: newlines are free, `?` is always optional, conditionals restart. */
+  typeNested(fn) {
+    const prevMode = this.typeMode, prevExt = this.inExtendsClause;
+    this.typeMode = 'annotation';
+    this.inExtendsClause = false;
+    try { return this.withParens(true, fn); } finally { this.typeMode = prevMode; this.inExtendsClause = prevExt; }
+  }
+
+  tnode(type, tok, props) { return this.node(type, tok, props); }
+  tend(n) { n.end = this.prevEnd; return n; }
+  /** A token-like position for a node that starts where `n` starts. */
+  tat(n) { return { line: n.line, col: n.col, s: n.pos }; }
+
+  startsType(tok) {
+    if (tok.t === 'id' || tok.t === 'str' || tok.t === 'num') return true;
+    if (tok.t === 'kw') return tok.v === 'fn' || tok.v === 'nil' || tok.v === 'true' || tok.v === 'false';
+    return tok.t === 'op' && (tok.v === '(' || tok.v === '[' || tok.v === '{' || tok.v === '-');
+  }
+
+  peekStartsType() {
+    const s = this.save();
+    this.advance();
+    const yes = !this.tok.nl && this.startsType(this.tok);
+    this.restore(s);
+    return yes;
+  }
+
+  parseTypeCond() {
+    const t = this.tok;
+    const check = this.parseTypeUnion();
+    if (this.isKw('extends') && (!this.tok.nl || this.inParens)) {
+      this.advance();
+      const prev = this.inExtendsClause;
+      this.inExtendsClause = true;
+      let ext;
+      try { ext = this.parseTypeUnion(); } finally { this.inExtendsClause = prev; }
+      this.expectOp('?');
+      const yes = this.typeNested(() => this.parseTypeCond());
+      this.expectOp(':');
+      const no = this.parseTypeCond();
+      return this.tend(this.tnode('TCond', t, { check, ext, yes, no }));
+    }
+    return check;
+  }
+
+  // a line can never start with `|` or `&`, so unions and intersections continue across newlines
+  parseTypeUnion() {
+    const t = this.tok;
+    this.eatOp('|');
+    const types = [this.parseTypeInter()];
+    while (this.isOp('|')) { this.advance(); types.push(this.parseTypeInter()); }
+    return types.length === 1 ? types[0] : this.tend(this.tnode('TUnion', t, { types }));
+  }
+
+  parseTypeInter() {
+    const t = this.tok;
+    this.eatOp('&');
+    const types = [this.parseTypePrefix()];
+    while (this.isOp('&')) { this.advance(); types.push(this.parseTypePrefix()); }
+    return types.length === 1 ? types[0] : this.tend(this.tnode('TInter', t, { types }));
+  }
+
+  parseTypePrefix() {
+    const t = this.tok;
+    if (t.t === 'id' && (t.v === 'keyof' || t.v === 'readonly' || t.v === 'infer' || t.v === 'typeof') && this.peekStartsType()) {
+      this.advance();
+      if (t.v === 'keyof') return this.tend(this.tnode('TKeyof', t, { arg: this.parseTypePrefix() }));
+      if (t.v === 'readonly') return this.tend(this.tnode('TReadonly', t, { arg: this.parseTypePrefix() }));
+      if (t.v === 'infer') return this.tend(this.tnode('TInfer', t, { name: this.expectIdent('type parameter name') }));
+      let name = this.isKw('self') ? (this.advance(), 'self') : this.expectIdent('name');
+      while (this.isOp('.') && !this.tok.nl) { this.advance(); name += '.' + this.expectIdentOrKw('name'); }
+      return this.parseTypePostfix(this.tend(this.tnode('TTypeof', t, { name })));
+    }
+    return this.parseTypePostfix(this.parseTypePrimary());
+  }
+
+  parseTypePostfix(node) {
+    for (;;) {
+      if (this.isOp('[') && !this.tok.nl) {
+        this.advance();
+        if (this.eatOp(']')) { node = this.tend(this.tnode('TArray', this.tat(node), { elem: node })); continue; }
+        const index = this.typeNested(() => this.parseTypeCond());
+        this.expectOp(']');
+        node = this.tend(this.tnode('TIndex', this.tat(node), { object: node, index }));
+      } else if (this.isOp('?') && !this.tok.nl && this.optionalMark()) {
+        this.advance();
+        node = this.tend(this.tnode('TOptional', this.tat(node), { arg: node }));
+      } else return node;
+    }
+  }
+
+  /** Is the `?` after a type the optional mark (`T?`), rather than part of a conditional or ternary? */
+  optionalMark() {
+    if (this.inExtendsClause) return false;
+    if (this.typeMode !== 'expr') return true;
+    // `x as T ? a : b`: a type after the `?` means a ternary
+    const s = this.save();
+    this.advance();
+    const ternary = this.startsType(this.tok);
+    this.restore(s);
+    return !ternary;
+  }
+
+  parseTypePrimary() {
+    const t = this.tok;
+    if (this.isOp('(')) {
+      // `(T)` groups; `(A, B) -> R` and `(x: A) -> R` are function types
+      const params = this.parseFnTypeParams();
+      if (this.eatOp('->')) return this.tend(this.tnode('TFn', t, { typeParams: null, params, ret: this.parseTypeCond() }));
+      if (params.length === 1 && !params[0].name && !params[0].rest) return params[0].type;
+      throw this.error("expected '->' after the parameters of a function type", t);
+    }
+    if (this.isKw('fn')) {
+      this.advance();
+      const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
+      if (!this.isOp('(') || this.tok.nl) return this.tend(this.tnode('TFn', t, { typeParams, params: null, ret: null })); // any function
+      const params = this.parseFnTypeParams();
+      const ret = this.eatOp('->') ? this.parseTypeCond() : null;
+      return this.tend(this.tnode('TFn', t, { typeParams, params, ret }));
+    }
+    if (this.isOp('[')) {
+      // `[T]` is a list of T, `[A, B]` a tuple, `[]` the empty tuple
+      this.advance();
+      const elements = this.typeNested(() => {
+        const out = [];
+        while (!this.isOp(']')) {
+          const et = this.tok;
+          const rest = !!this.eatOp('...');
+          let name = null;
+          if (this.tok.t === 'id' && this.peekIsOp(':')) { name = this.advance().v; this.advance(); }
+          out.push({ name, rest, type: this.parseTypeCond(), pos: et.s });
+          if (!this.eatOp(',')) break;
+        }
+        return out;
+      });
+      this.expectOp(']');
+      if (elements.length === 1 && !elements[0].name && !elements[0].rest) return this.tend(this.tnode('TArray', t, { elem: elements[0].type }));
+      return this.tend(this.tnode('TTuple', t, { elements }));
+    }
+    if (this.isOp('{')) return this.parseObjectType();
+    if (t.t === 'str') { this.advance(); return this.tend(this.tnode('TLit', t, { value: t.v })); }
+    if (t.t === 'num') { this.advance(); return this.tend(this.tnode('TLit', t, { value: t.v })); }
+    if (this.isOp('-')) {
+      this.advance();
+      const n = this.expect('num', undefined, 'a number');
+      return this.tend(this.tnode('TLit', t, { value: -n.v }));
+    }
+    if (this.isKw('true') || this.isKw('false')) { this.advance(); return this.tend(this.tnode('TLit', t, { value: t.v === 'true' })); }
+    if (this.isKw('nil')) { this.advance(); return this.tend(this.tnode('TName', t, { name: 'nil', args: null })); }
+    if (t.t === 'id') {
+      let name = this.advance().v;
+      while (this.isOp('.') && !this.tok.nl) { this.advance(); name += '.' + this.expectIdentOrKw('type name'); }
+      let args = null;
+      if (this.isOp('[') && !this.tok.nl && !this.peekIsOp(']')) args = this.parseTypeArgs();
+      return this.tend(this.tnode('TName', t, { name, args }));
+    }
+    const got = t.t === 'eof' ? 'end of file' : `'${t.v ?? t.t}'`;
+    throw this.error(`expected a type but found ${got}`);
+  }
+
+  peekIsOp(v) {
+    const s = this.save();
+    this.advance();
+    const yes = this.isOp(v);
+    this.restore(s);
+    return yes;
+  }
+
+  /** `[A, B]`: generic arguments. */
+  parseTypeArgs() {
+    this.expectOp('[');
+    const args = this.typeNested(() => {
+      const out = [];
+      while (!this.isOp(']')) { out.push(this.parseTypeCond()); if (!this.eatOp(',')) break; }
+      return out;
+    });
+    this.expectOp(']');
+    return args;
+  }
+
+  /** `(int, str)`, `(x: int, y?: str, ...rest: int[])` */
+  parseFnTypeParams() {
+    this.expectOp('(');
+    const params = this.typeNested(() => {
+      const out = [];
+      while (!this.isOp(')')) {
+        const pt = this.tok;
+        const rest = !!this.eatOp('...');
+        let name = null, optional = false;
+        if ((this.tok.t === 'id' || this.isKw('self')) && (this.peekIsOp(':') || this.peekIsOp('?'))) {
+          const s = this.save();
+          const n = this.advance().v;
+          const opt = !!this.eatOp('?');
+          if (this.eatOp(':')) { name = n; optional = opt; } else this.restore(s);
+        }
+        out.push({ name, optional, rest, type: this.parseTypeCond(), pos: pt.s });
+        if (!this.eatOp(',')) break;
+      }
+      return out;
+    });
+    this.expectOp(')');
+    return params;
+  }
+
+  /** `[T, U: Bound, V extends Bound = Default]` */
+  parseTypeParams() {
+    this.expectOp('[');
+    const params = this.withParens(true, () => {
+      const out = [];
+      while (!this.isOp(']')) {
+        const pt = this.tok;
+        const name = this.expectIdent('type parameter name');
+        let constraint = null, def = null;
+        if (this.eatOp(':') || this.eatKw('extends')) constraint = this.parseType();
+        if (this.eatOp('=')) def = this.parseType();
+        out.push({ name, constraint, default: def, pos: pt.s, end: pt.e, line: pt.line, col: pt.col });
+        if (!this.eatOp(',')) break;
+      }
+      return out;
+    });
+    this.expectOp(']');
+    return params;
+  }
+
+  parseObjectType() {
+    const t = this.expectOp('{');
+    const members = this.typeNested(() => this.parseTypeMembers());
+    this.expectOp('}');
+    if (members.length === 1 && members[0].kind === 'mapped') {
+      const m = members[0];
+      return this.tend(this.tnode('TMapped', t, { param: m.param, constraint: m.constraint, as: m.as, value: m.value, optional: m.optional, readonly: m.readonly }));
+    }
+    return this.tend(this.tnode('TObject', t, { members }));
+  }
+
+  /** Members of an object type or interface body, up to (not including) the closing `}`. */
+  parseTypeMembers() {
+    const members = [];
+    while (!this.isOp('}')) {
+      if (this.tok.t === 'eof') throw this.error("expected '}' to close the type");
+      if (this.eatOp(',') || this.eatOp(';')) continue;
+      members.push(this.parseTypeMember());
+      if (!this.isOp('}') && !this.isOp(',') && !this.isOp(';') && !this.tok.nl) {
+        throw this.error(`expected ',' or a new line after a member but found '${this.tok.v ?? this.tok.t}'`);
+      }
+    }
+    return members;
+  }
+
+  parseTypeMember() {
+    const t = this.tok;
+    // readonly / -readonly / +readonly
+    /** @type {string | null} */
+    let readonly = null;
+    if ((this.isOp('-') || this.isOp('+')) && this.peekIs('id', 'readonly')) { readonly = this.advance().v; this.advance(); }
+    else if (this.tok.t === 'id' && this.tok.v === 'readonly' && !this.peekIsOp(':') && !this.peekIsOp('?') && !this.peekIsOp('(')) { this.advance(); readonly = '+'; }
+    if (this.isOp('[')) {
+      this.advance();
+      const name = this.expectIdentOrKw('key name');
+      if (this.eatKw('in')) {
+        // mapped type: [K in keyof T]?: T[K]
+        const constraint = this.parseTypeCond();
+        const as = this.eatKw('as') ? this.parseTypeCond() : null;
+        this.expectOp(']');
+        /** @type {string | null} */
+        let optional = null;
+        if (this.isOp('-') || this.isOp('+')) { optional = this.advance().v; this.expectOp('?'); }
+        else if (this.eatOp('?')) optional = '+';
+        this.expectOp(':');
+        return { kind: 'mapped', param: name, constraint, as, value: this.parseTypeCond(), optional, readonly, pos: t.s };
+      }
+      this.expectOp(':');
+      const keyType = this.parseTypeCond();
+      this.expectOp(']');
+      this.expectOp(':');
+      return { kind: 'index', keyName: name, keyType, value: this.parseTypeCond(), readonly: !!readonly, pos: t.s };
+    }
+    if (this.isKw('fn') && !this.peekIsOp(':') && !this.peekIsOp('?')) this.advance(); // `fn name(...)` method
+    const keyTok = this.tok;
+    let key;
+    if (keyTok.t === 'str') key = this.advance().v;
+    else if (keyTok.t === 'num') key = String(this.advance().v);
+    else key = this.expectIdentOrKw('member name');
+    const optional = !!this.eatOp('?');
+    if ((this.isOp('[') || this.isOp('(')) && !this.tok.nl) {
+      const typeParams = this.isOp('[') ? this.parseTypeParams() : null;
+      const params = this.parseFnTypeParams();
+      const ret = this.eatOp('->') || this.eatOp(':') ? this.parseTypeCond() : null;
+      return { kind: 'method', key, optional, typeParams, params, ret, readonly: !!readonly, pos: keyTok.s, end: keyTok.e };
+    }
+    this.expectOp(':');
+    return { kind: 'prop', key, optional, readonly: !!readonly, value: this.parseTypeCond(), pos: keyTok.s, end: keyTok.e };
+  }
+
+  peekIs(t, v) {
+    const s = this.save();
+    this.advance();
+    const yes = this.is(t, v);
+    this.restore(s);
+    return yes;
+  }
+
+  // ---------- type declarations ----------
+  /** `type Name[...] =` or `interface Name ...` at the start of a statement (both are contextual words). */
+  peekTypeDecl() {
+    const kind = this.tok.v;
+    const s = this.save();
+    this.advance();
+    let yes = false;
+    if (this.tok.t === 'id' && !this.tok.nl) {
+      this.advance();
+      if (kind === 'type') yes = this.isOp('=') || (this.isOp('[') && !this.tok.nl);
+      else yes = this.isOp('{') || this.isKw('extends') || (this.isOp('[') && !this.tok.nl);
+    }
+    this.restore(s);
+    return yes;
+  }
+
+  parseTypeAlias() {
+    const kw = this.advance();
+    const nameTok = this.tok;
+    const name = this.expectIdent('type name');
+    const typeParams = this.isOp('[') ? this.parseTypeParams() : null;
+    this.expectOp('=');
+    const value = this.parseType();
+    this.endStmt();
+    return this.node('TypeAlias', kw, { name, nameStart: nameTok.s, typeParams, value, end: this.prevEnd });
+  }
+
+  parseInterface() {
+    const kw = this.advance();
+    const nameTok = this.tok;
+    const name = this.expectIdent('interface name');
+    const typeParams = this.isOp('[') ? this.parseTypeParams() : null;
+    const ext = [];
+    if (this.eatKw('extends')) {
+      do ext.push(this.parseType()); while (this.eatOp(','));
+    }
+    this.expectOp('{');
+    const members = this.typeNested(() => this.parseTypeMembers());
+    this.expectOp('}');
+    this.endStmtOpt();
+    return this.node('Interface', kw, { name, nameStart: nameTok.s, typeParams, extends: ext, members, end: this.prevEnd });
   }
 
   parseParams() {
@@ -297,22 +653,22 @@ export class Parser {
         const t = this.tok;
         if (this.eatOp('...')) {
           const name = this.expectIdent('rest parameter name');
-          if (this.eatOp(':')) this.parseType();
-          params.push({ name, rest: true, line: t.line });
+          const typeAnn = this.eatOp(':') ? this.parseType() : null;
+          params.push({ name, rest: true, line: t.line, pos: t.s, typeAnn });
         } else if (this.isKw('self') ) {
           // init(self.x, self.y) shorthand: assigns the argument to the field
           this.advance(); this.expectOp('.');
           const name = this.expectIdentOrKw('field name');
           let def = null;
-          if (this.eatOp(':')) this.parseType();
+          const typeAnn = this.eatOp(':') ? this.parseType() : null;
           if (this.eatOp('=')) def = this.parseExpr();
-          params.push({ name, selfAssign: true, default: def, line: t.line });
+          params.push({ name, selfAssign: true, default: def, line: t.line, pos: t.s, typeAnn });
         } else {
           const pattern = this.parseBindingPattern();
-          if (this.eatOp(':')) this.parseType();
+          const typeAnn = this.eatOp(':') ? this.parseType() : null;
           let def = null;
           if (this.eatOp('=')) def = this.parseExpr();
-          params.push({ name: pattern.type === 'Ident' ? pattern.name : null, pattern, default: def, line: t.line });
+          params.push({ name: pattern.type === 'Ident' ? pattern.name : null, pattern, default: def, line: t.line, pos: t.s, typeAnn });
         }
         if (!this.eatOp(',')) break;
       }
@@ -337,19 +693,32 @@ export class Parser {
   parseFnDecl(isAsync = false) {
     const kw = this.expect('kw', 'fn');
     const name = this.expectIdent('function name');
+    const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
     const params = this.parseParams();
     let ret = null;
     if (this.eatOp(':') || this.eatOp('->')) ret = this.parseType();
     const body = this.parseFnBody();
     if (body.expr) this.endStmtOpt();
-    return this.node('FnDecl', kw, { name, params, body, async: isAsync, ret });
+    return this.node('FnDecl', kw, { name, typeParams, params, body, async: isAsync, ret });
   }
 
   parseClass() {
     const kw = this.advance();
     const name = this.expectIdent('class name');
-    let superClass = null;
-    if (this.eatKw('extends')) superClass = this.condition(() => this.parsePostfix(this.parsePrimary()));
+    const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
+    let superClass = null, superTypeArgs = null;
+    /** @type {any[] | null} */
+    let implementsTypes = null;
+    if (this.eatKw('extends')) {
+      superClass = this.condition(() => this.parseHeritage());
+      if (this.isOp('[') && !this.tok.nl) superTypeArgs = this.parseTypeArgs();
+    }
+    if (this.tok.t === 'id' && this.tok.v === 'implements' && !this.tok.nl) {
+      this.advance();
+      const list = [];
+      do list.push(this.parseType()); while (this.eatOp(','));
+      implementsTypes = list;
+    }
     const open = this.expectOp('{');
     const members = [];
     this.withParens(false, () => {
@@ -360,7 +729,22 @@ export class Parser {
       }
     });
     this.advance();
-    return this.node('Class', kw, { name, superClass, members });
+    return this.node('Class', kw, { name, typeParams, superClass, superTypeArgs, implements: implementsTypes, members });
+  }
+
+  /**
+   * The superclass after `extends`: a name, member accesses and calls (`Base`, `ns.Base`,
+   * `Mixin(Base)`). A trailing `[...]` holds the base class's type arguments (`extends Box[int]`);
+   * index a value inside parentheses: `extends (bases[0])`.
+   */
+  parseHeritage() {
+    let expr = this.parsePrimary();
+    for (;;) {
+      const t = this.tok;
+      if (this.isOp('.')) { this.advance(); expr = this.node('Member', t, { object: expr, prop: this.expectIdentOrKw('property name') }); }
+      else if (this.isOp('(') && !t.nl) expr = this.node('Call', t, { callee: expr, args: this.parseArgs() });
+      else return expr;
+    }
   }
 
   parseClassMember() {
@@ -375,30 +759,32 @@ export class Parser {
         const name = this.advance().v;
         let params = [];
         if (this.isOp('(')) params = this.parseParams();
-        if (this.eatOp(':')) this.parseType();
+        const ret = this.eatOp(':') || this.eatOp('->') ? this.parseType() : null;
         const body = this.parseFnBody();
         if (body.expr) this.endStmtOpt();
-        return { kind, name, params, body, static: isStatic, line: t.line };
+        return { kind, name, params, body, static: isStatic, line: t.line, ret };
       }
       this.restore(s);
     }
     if (this.isKw('fn')) this.advance();
     const nameTok = this.tok;
     const name = this.expectIdentOrKw('member name');
+    const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
     if (this.isOp('(')) {
       const params = this.parseParams();
-      if (this.eatOp(':') || this.eatOp('->')) this.parseType();
+      const ret = this.eatOp(':') || this.eatOp('->') ? this.parseType() : null;
       const body = this.parseFnBody();
       if (body.expr) this.endStmtOpt();
       const kind = name === 'init' && !isStatic ? 'init' : 'method';
-      return { kind, name, params, body, static: isStatic, async: isAsync, line: nameTok.line };
+      return { kind, name, typeParams, params, body, static: isStatic, async: isAsync, line: nameTok.line, ret };
     }
+    if (typeParams) throw this.error("expected '(' after the type parameters of a method");
     // field
-    if (this.eatOp(':')) this.parseType();
+    const typeAnn = this.eatOp(':') ? this.parseType() : null;
     let value = null;
     if (this.eatOp('=')) value = this.parseExpr();
     this.endStmt();
-    return { kind: 'field', name, value, static: isStatic, line: nameTok.line };
+    return { kind: 'field', name, value, static: isStatic, line: nameTok.line, typeAnn };
   }
 
   parseIf() {
@@ -590,7 +976,7 @@ export class Parser {
       }
     }
     let alias = null;
-    /** @type {Array<{ name: any, as: any }> | null} */
+    /** @type {Array<{ name: any, as: any, typeOnly?: boolean }> | null} */
     let names = null;
     if (this.eatKw('as')) alias = this.expectIdent('alias');
     if (this.isOp('{') && !this.tok.nl) {
@@ -598,10 +984,13 @@ export class Parser {
       names = [];
       this.withParens(true, () => {
         while (!this.isOp('}')) {
+          // `{ type Point }`: a type-only import, erased from the output
+          const typeOnly = this.tok.t === 'id' && this.tok.v === 'type' && (this.peekIs('id') || this.peekIs('str'));
+          if (typeOnly) this.advance();
           const name = this.tok.t === 'str' ? this.advance().v : this.expectIdentOrKw('imported name');
           let as = name;
           if (this.eatKw('as')) as = this.expectIdent('alias');
-          /** @type {Array<{ name: any, as: any }>} */ (names).push({ name, as });
+          /** @type {Array<{ name: any, as: any, typeOnly?: boolean }>} */ (names).push(typeOnly ? { name, as, typeOnly } : { name, as });
           if (!this.eatOp(',')) break;
         }
         this.expectOp('}');
@@ -614,7 +1003,10 @@ export class Parser {
   parseExport() {
     const kw = this.advance();
     let decl;
-    if (this.isKw('let') || this.isKw('var')) { decl = this.parseLet(); this.endStmt(); }
+    if (this.tok.t === 'id' && (this.tok.v === 'type' || this.tok.v === 'interface') && this.peekTypeDecl()) {
+      decl = this.tok.v === 'type' ? this.parseTypeAlias() : this.parseInterface();
+    }
+    else if (this.isKw('let') || this.isKw('var')) { decl = this.parseLet(); this.endStmt(); }
     else if (this.isKw('fn')) decl = this.parseFnDecl();
     else if (this.isKw('async')) { this.advance(); decl = this.parseFnDecl(true); }
     else if (this.isKw('class')) decl = this.parseClass();
@@ -675,7 +1067,9 @@ export class Parser {
       if (!cont) return null;
     }
     if (t.t === 'op' && BINARY_PREC[t.v] !== undefined) return t.v;
+    if (t.t === 'id' && t.v === 'satisfies' && !t.nl) return 'satisfies';
     if (t.t === 'kw') {
+      if (t.v === 'as' && !t.nl) return 'as';
       if (t.v === 'and' || t.v === 'or' || t.v === 'in') return t.v;
       if (t.v === 'is') return 'is';
       if (t.v === 'not') {
@@ -698,6 +1092,17 @@ export class Parser {
       const prec = BINARY_PREC[op];
       if (prec < minPrec) break;
       const t = this.advance();
+      if (op === 'as' || op === 'satisfies') {
+        // `x as T`, `x as const`, `x satisfies T` (erased at runtime)
+        if (op === 'as' && this.tok.t === 'id' && this.tok.v === 'const') {
+          const c = this.advance();
+          left = this.node('As', this.tat(left), { expr: left, typeAnn: null, asConst: true, end: c.e });
+        } else {
+          const typeAnn = this.parseType('expr');
+          left = this.node(op === 'as' ? 'As' : 'Satisfies', this.tat(left), { expr: left, typeAnn, end: this.prevEnd });
+        }
+        continue;
+      }
       if (op === 'not in') this.advance();
       if (op === 'is' && this.isKw('not')) { this.advance(); op = 'is not'; }
       const rightAssoc = op === '**';
@@ -759,8 +1164,10 @@ export class Parser {
       } else if (this.isOp('[') && (!t.nl || this.inParens)) {
         this.advance();
         expr = this.withParens(true, () => this.parseIndexOrSlice(expr, t));
-      } else if (this.isOp('!') && !t.nl && false) {
-        break;
+      } else if (this.isOp('!') && !t.nl) {
+        // `x!`: non-nil assertion (erased at runtime)
+        this.advance();
+        expr = this.node('NonNull', this.tat(expr), { expr, end: this.prevEnd });
       } else break;
     }
     return expr;
@@ -893,7 +1300,9 @@ export class Parser {
         const hint = src.trim() === '' ? " (use \\{ for a literal brace, or a single-quoted string)" : '';
         throw this.error(`invalid interpolation '{${p.expr}}' in string${hint}`, t);
       }
-      return { expr, fmt };
+      // `pos`: offset of the expression text in the source (its nodes' positions are relative to it)
+      const pos = typeof p.pos === 'number' ? p.pos + (src === p.expr ? 0 : Math.max(0, p.expr.indexOf(src))) : undefined;
+      return { expr, fmt, pos };
     });
     return this.node('Template', t, { parts, ...(t.lang ? { lang: t.lang } : {}) });
   }
@@ -905,10 +1314,11 @@ export class Parser {
 
   parseFnExpr(isAsync) {
     const t = this.advance(); // fn
+    const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
     const params = this.parseParams();
-    if (this.eatOp(':') || this.eatOp('->')) this.parseType();
+    const ret = this.eatOp(':') || this.eatOp('->') ? this.parseType() : null;
     const body = this.parseFnBody();
-    return this.node('Lambda', t, { params, body: body.expr ? { expr: body.expr } : body, async: isAsync, named: false });
+    return this.node('Lambda', t, { typeParams, params, body: body.expr ? { expr: body.expr } : body, async: isAsync, named: false, ret });
   }
 
   parseLambdaBody() {
@@ -935,10 +1345,12 @@ export class Parser {
       this.lx.noForeignBlock = false;
       let params;
       try { params = this.parseParams(); } finally { this.lx.noForeignBlock = prevNF; }
+      // `(x: int) -> int => x + 1`
+      const ret = this.isOp('->') && !this.tok.nl ? (this.advance(), this.parseType()) : null;
       if (this.isOp('=>') && !this.tok.nl) {
         this.advance();
         const body = this.parseLambdaBody();
-        return this.node('Lambda', t, { params, body });
+        return this.node('Lambda', t, { params, body, ret });
       }
     } catch (e) {
       if (!(e instanceof KraslSyntaxError)) throw e;

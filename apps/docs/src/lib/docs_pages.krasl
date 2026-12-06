@@ -2,6 +2,7 @@
 # Shared by the docs page and the search index.
 use js "../../content/getting-started.md?raw" as getting_started
 use js "../../content/language.md?raw" as language
+use js "../../content/types.md?raw" as types_doc
 use js "../../content/interop.md?raw" as interop
 use js "../../content/react.md?raw" as react_doc
 use js "../../content/bundlers.md?raw" as bundlers
@@ -10,10 +11,12 @@ use js "../../content/editor.md?raw" as editor
 use js "../../content/ai-agents.md?raw" as ai_agents
 use js "../../content/architecture.md?raw" as architecture
 use js "../../content/security.md?raw" as security
+use ts "../types.ts" { type DocPage }
 
 export let PAGES: list[DocPage] = [
   {slug: "getting-started", title: "Getting started", group: "Introduction", source: getting_started},
   {slug: "language", title: "Language reference", group: "Krasl", source: language},
+  {slug: "types", title: "Type system", group: "Krasl", source: types_doc},
   {slug: "interop", title: "Interop", group: "Polyglot", source: interop},
   {slug: "react", title: "React & JSX", group: "Polyglot", source: react_doc},
   {slug: "bundlers", title: "Bundlers & browsers", group: "Tooling", source: bundlers},

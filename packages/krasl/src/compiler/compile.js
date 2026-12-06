@@ -40,6 +40,8 @@ export function checkLanguages(ast, { file = '<krasl>', src = '', disabledLangs 
     if (!n || typeof n !== 'object' || seen.has(n)) return;
     seen.add(n);
     if (Array.isArray(n)) { for (const x of n) visit(x, line); return; }
+    // `use ts "./types.ts" { type A }` imports nothing at runtime
+    if (n.type === 'Use' && !n.alias && n.names?.length && n.names.every((/** @type {any} */ x) => x.typeOnly)) return;
     const ln = n.line0 || n.line || line;
     if (typeof n.lang === 'string' && FOREIGN_LANGS.has(n.lang)) {
       const l = n.lang;

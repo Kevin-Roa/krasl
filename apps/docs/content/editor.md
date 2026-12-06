@@ -12,11 +12,11 @@ Each release also attaches the `.vsix` file to its GitHub release, for offline i
 
 ## Language server
 
-The server keeps working on half-typed code. Only the compile errors come from the compiler. Every other feature uses a forgiving analysis built on the compiler's lexer, plus type inference that parses one expression at a time, so one broken line doesn't switch the editor off.
+The server keeps working on half-typed code. Compile errors come from the compiler. Everything else comes from the Krasl [type system](types.md) (`@krasl/krasl/types`): a forgiving analysis built on the compiler's lexer, plus type inference that parses one expression at a time, so one broken line doesn't switch the editor off. The editor reports exactly what `krasl check` reports.
 
-### Inferred types
+### Types
 
-Krasl is dynamically typed. The editor infers what it can, shows `unknown` when it can't, and never needs annotations:
+Types are optional. The editor uses your annotations, infers the rest, and shows `unknown` when it can't tell:
 
 ```krasl
 let person = {name: "Ada", age: 36}      # {name: str, age: int}, and person. completes name and age
@@ -25,35 +25,41 @@ let rex = Dog("Rex")                      # Dog: fields from init(self.x) and se
 let n: int = 5                            # an annotation wins over inference
 ```
 
-It covers literals, operators, the prelude (`len` gives `int`, `keys` gives `list[str]`), calls to your own functions (from `=> expr` bodies, `return`s and the last expression of a block), class instances, loop variables, destructuring, lambda parameters of `map`/`filter`/`sorted(key=...)`, match bindings and JavaScript globals.
+Inference covers:
+
+- literals and operators
+- the prelude (`len` gives `int`, `keys` gives `list[str]`)
+- calls to your own functions, including generic ones (`first([1, 2])` is `int?`)
+- class instances, loop variables, destructuring and match bindings
+- lambda parameters passed to `map`, `filter`, `sorted(key=...)` or any typed parameter
+- JavaScript globals
+
+Hovering a variable shows its type at that point, narrowed by the surrounding `if` / `is` / `nil` checks.
 
 ### Features
 
 - **Diagnostics:**
   - compile errors from the compiler, as you type
   - unused variables, functions and imports, shown faded
-  - type checks (`krasl.typeCheck`), conservative by design. In `basic` mode (the default) they only flag:
-    - calling something that is certainly not a function
-    - passing too many arguments to a Krasl function
-    - members that don't exist on a dict literal or a Krasl class instance
-
-    `strict` adds undeclared names, missing or unknown named arguments, and unknown members of strings and lists.
+  - type errors (`krasl.typeCheck`), the same as `krasl check`: values that don't match their declared types, wrong arguments, missing and unknown properties, possibly-`nil` members, impossible operators, bad assertions, `implements` and missing returns. See [Checking](types.md#checking) for the modes and the list of checks. `basic` (the default) reports only what is certainly wrong; `strict` adds undeclared names, possibly-`nil` values everywhere, and more.
 - **Completion:**
   - names in scope, the prelude, keywords, language tags and snippets
+  - in type positions (`let x: |`, `-> |`, `as |`): classes, type aliases, interfaces, type parameters, the builtin types and JavaScript types
   - members after `.` from the inferred type: dict keys, class members, Krasl's Python-style string methods plus the JavaScript ones, module exports, `Math.`, `console.`, `JSON.`, `document.`, `process.`, and so on
   - JavaScript globals
   - file paths in `use "./..."` and npm package names in `use js "..."`
-- **Hover:** shows `name: type` for every declaration, builtin docs, JavaScript globals, and what a `use` statement imports.
+- **Hover:** shows `name: type` for every declaration (narrowed where it's used), the expansion of a type alias, the members of an interface, builtin docs, JavaScript globals, and what a `use` statement imports.
 - **Signature help** for your functions, constructors, methods, builtins and JavaScript functions.
 - **Inlay hints:** inferred types after `let`/`var` names and parameter names at call sites. Each can be turned off.
 - **Navigation:**
-  - **go to definition**, **find all references**, **highlights** (read/write) and **rename**, across all `.krasl` files in the workspace. An exported name is followed into every file that imports it, including `alias.name` uses. Class members are followed through `self.x`. Names read by embedded code (`py { print(total) }`) are renamed too. Built-ins and JavaScript globals can't be renamed.
+  - **go to definition**, **find all references**, **highlights** (read/write) and **rename**, across all `.krasl` files in the workspace. Names in types count: renaming an interface updates every annotation that uses it. An exported name is followed into every file that imports it, including `alias.name` uses. Class members are followed through `self.x`. Names read by embedded code (`py { print(total) }`) are renamed too. Built-ins and JavaScript globals can't be renamed.
   - **call hierarchy**, **outline** and **workspace symbols** (Ctrl+T)
-- **Semantic highlighting** tells apart parameters, functions, classes, methods, builtins, JavaScript globals and names defined by embedded code. `let` bindings are marked read-only, since they can't be reassigned; `var` bindings aren't.
+- **Semantic highlighting** tells apart parameters, functions, classes, methods, type aliases, interfaces, type parameters, builtin types, builtins, JavaScript globals and names defined by embedded code. `let` bindings are marked read-only, since they can't be reassigned; `var` bindings aren't.
 - **Code actions:**
   - turn a reassigned `let` into `var`
   - remove an unused import, variable or function, or prefix it with `_`
   - add a missing `use "./module" { name }` when another file in the workspace exports the name
+  - add `type` to an import of a type (`use "./shapes" { type Point }`)
   - turn `"a" + x + "b"` into `"a{x}b"`
 - **Formatting** (Format Document) only changes indentation (from bracket nesting) and trailing whitespace. It never touches strings, embedded code or block comments, and formatting twice gives the same result.
 - **Folding**, **smart selection**, clickable `use "./file"` paths, a **Run file** code lens and ▶ button (**Krasl: Run File** runs `krasl run <file>` in a terminal), and a status item that lists the embedded languages a file uses.
@@ -96,7 +102,7 @@ The grammar file is `packages/extension-vscode/syntaxes/krasl.tmLanguage.json`, 
 | `krasl.diagnostics.enable` | `true` | Report errors and warnings as you type. |
 | `krasl.diagnostics.delay` | `250` | Milliseconds to wait after an edit before checking again. |
 | `krasl.diagnostics.unused` | `true` | Fade unused variables, functions and imports. |
-| `krasl.typeCheck` | `"basic"` | `off`, `basic` (only certain mistakes) or `strict`. |
+| `krasl.typeCheck` | `"basic"` | `off`, `basic` (only certain mistakes) or `strict`. See [Checking](types.md#checking). |
 | `krasl.completion.snippets` | `true` | Offer snippets in completion. |
 | `krasl.completion.jsGlobals` | `true` | Offer JavaScript globals in completion. |
 | `krasl.inlayHints.types` | `true` | Show inferred types after `let`/`var` names. |

@@ -113,4 +113,9 @@ export interface KraslConfig {
    * (and for the browser REPL). Bundlers resolve npm imports themselves. Default: `'https://esm.sh/'`.
    */
   npmCdn?: string;
+  /**
+   * How `krasl check` type-checks: `'basic'` (default) reports what is certainly wrong, `'strict'`
+   * also undeclared names, possibly-nil values and implicit conversions, `'off'` only checks syntax.
+   */
+  typeCheck?: 'off' | 'basic' | 'strict';
 }

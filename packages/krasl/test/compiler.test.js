@@ -201,3 +201,61 @@ test('definedNames: a # inside a Python string is not a comment', () => {
   const code = 'ax.grid(color="#e5e5e5")\nlabel = "a # b"  # real comment\ny = 2';
   assert.deepEqual(definedNames('py', code), ['label', 'y']);
 });
+
+// ---------------------------------------------------------------- types (parsed, then erased)
+
+test('type declarations, generics and assertions are erased from the output', () => {
+  const c = js([
+    'type ID = int | str',
+    'export type Pair[A, B = A] = [A, B]',
+    'interface Named { name: str, nick?: str }',
+    'export interface Box[T] extends Named { value: T, get() -> T }',
+    'fn first[T](xs: list[T]) -> T? => xs[0]',
+    'class Stack[T] implements Named {',
+    '  name: str = "s"',
+    '  items: list[T] = []',
+    '  fn push[U: T](x: U) -> nil { self.items.push(x) }',
+    '}',
+    'let n = first([1]) as int',
+    'let m = n satisfies num',
+    'let k = n!',
+    'let sq = (x: int) -> int => x * x',
+    'export { Named }',
+  ].join('\n'));
+  assert.doesNotMatch(c, /\bID\b|\bPair\b|interface|implements|satisfies|Named/);
+  assert.match(c, /function first\(xs\)/);
+  assert.match(c, /const Stack = __k\.klass\(class \{/);
+  assert.match(c, /const n = \(first\(\[1\]\)\);/);
+  assert.match(c, /const k = \(n\);/);
+});
+
+test('type-only imports are erased; a use of nothing but types disappears', () => {
+  const c = js('use "./shapes" { type Point, area }\nuse "./more" { type A, type B }\nuse ts "./types.ts" { type T }\nprint(area)');
+  assert.match(c, /import \{ area \} from "\.\/shapes\.krasl";/);
+  assert.doesNotMatch(c, /Point|more|types\.ts/);
+  // `type` is still an ordinary name everywhere else
+  assert.match(js('let type = 1\nprint(type)'), /const type = 1;/);
+  assert.match(js('use "./m" { type }\nprint(type)'), /import \{ type \} from/);
+});
+
+test('the type AST records annotations on declarations', () => {
+  const ast = /** @type {any} */ (parse('fn f[T: num](x: T, ...ys: list[T]) -> {a: T, b?: str} => x\nclass C[T] extends Base[int] implements I {}'));
+  const fn = ast.body[0];
+  assert.equal(fn.typeParams[0].name, 'T');
+  assert.equal(fn.typeParams[0].constraint.name, 'num');
+  assert.equal(fn.params[0].typeAnn.type, 'TName');
+  assert.equal(fn.params[1].typeAnn.args[0].name, 'T');
+  assert.equal(fn.ret.type, 'TObject');
+  assert.equal(fn.ret.text, '{a: T, b?: str}');
+  const cls = ast.body[1];
+  assert.equal(cls.typeParams[0].name, 'T');
+  assert.equal(cls.superClass.name, 'Base');
+  assert.equal(cls.superTypeArgs[0].name, 'int');
+  assert.equal(cls.implements[0].name, 'I');
+});
+
+test('type syntax errors point at the type', () => {
+  assert.throws(() => parse('let x: = 1'), /expected a type/);
+  assert.throws(() => parse('type T = (int, str)'), /expected '->' after the parameters of a function type/);
+  assert.throws(() => parse('interface I { a: int b: str }'), /expected ',' or a new line after a member/);
+});

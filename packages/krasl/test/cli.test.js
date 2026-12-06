@@ -38,3 +38,23 @@ test('closing stdout early while Python output is forwarded', { skip: pythonOk ?
   assert.equal(r.stderr, '');
   assert.equal(r.code, 0);
 });
+
+test('krasl check reports type errors with their position and exits with 1', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'krasl-check-'));
+  try {
+    writeFileSync(join(dir, 'ok.krasl'), 'let n: int = 1\nprint(n)\n');
+    writeFileSync(join(dir, 'bad.krasl'), 'fn area(w: num, h: num) -> num => w * h\nprint(area(2, "3"))\nlet p: Pointt = nil\n');
+    const ok = spawnSync(process.execPath, [cli, '--no-config', 'check', join(dir, 'ok.krasl')], { encoding: 'utf8' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /ok\.krasl: ok/);
+    const bad = spawnSync(process.execPath, [cli, '--no-config', 'check', join(dir, 'bad.krasl')], { encoding: 'utf8' });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /bad\.krasl:2:15 .*error.* Argument of type 'str' is not assignable to parameter of type 'num'/);
+    assert.match(bad.stderr, /bad\.krasl:3:8 .*warning.* Cannot find type 'Pointt'/);
+    assert.match(bad.stderr, /1 error, 1 warning/);
+    // --no-types only checks syntax; --strict turns unknown types into errors
+    assert.equal(spawnSync(process.execPath, [cli, '--no-config', 'check', '--no-types', join(dir, 'bad.krasl')]).status, 0);
+    const strict = spawnSync(process.execPath, [cli, '--no-config', 'check', '--strict', join(dir, 'bad.krasl')], { encoding: 'utf8' });
+    assert.match(strict.stderr, /2 errors, 0 warnings/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -46,7 +46,7 @@
     "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "install-local": "node scripts/install-local.mjs",
-    "globals": "node scripts/build-js-globals.mjs"
+    "globals": "npm run globals -w @krasl/krasl"
   },
   "contributes": {
     "languages": [
@@ -148,10 +148,10 @@
           "default": "basic",
           "enumDescriptions": [
             "No type checks.",
-            "Warn only about certain mistakes: calling a value that is not a function, too many arguments to a Krasl function, unknown members of dict literals and Krasl class instances.",
-            "Also: names that are not declared, missing and unknown named arguments, unknown members of strings, lists and numbers."
+            "Report what is certainly wrong: values that do not match their declared types, wrong arguments, missing and unknown properties, impossible operators (the same checks as `krasl check`).",
+            "Also: undeclared names, possibly-nil values, unknown members of strings and lists, num where int or float is expected, contravariant parameters, unknown type names as errors."
           ],
-          "description": "Type checks based on inferred types. They never replace running the program: Krasl is dynamically typed."
+          "description": "Type checking with the Krasl type system (annotations, interfaces, generics, narrowing). Types are erased at runtime."
         },
         "krasl.completion.snippets": {
           "type": "boolean",

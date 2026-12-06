@@ -1,7 +1,7 @@
 // Builds the virtual document the client hands to Python / TypeScript / R / Lua language
 // extensions for completion and hover inside embedded foreign code ("request forwarding").
 import type { EmbeddedDocument } from '../shared/protocol';
-import { type Analysis, type Region, offsetAt, positionAt, regionAt } from './analyzer';
+import { type Analysis, type Region, offsetAt, positionAt, regionAt } from '@krasl/krasl/types';
 
 interface Group { languageId: string; ext: string }
 

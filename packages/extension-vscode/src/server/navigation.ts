@@ -5,9 +5,8 @@
 // imports it with `use "./file" { name }` or reaches it as `alias.name`. Class members are
 // followed through `self.x` and through receivers whose inferred type is an instance of the class.
 import {
-  type Analysis, type Sym, symbolAt, memberAt, scopeAt, classMembers, enclosingClassAt, resolve, wordAt,
-} from './analyzer';
-import { inferFor } from './types';
+  type Analysis, type Sym, symbolAt, memberAt, scopeAt, classMembers, enclosingClassAt, resolve, wordAt, inferFor,
+} from '@krasl/krasl/types';
 import { type Workspace, resolveUseFile, pathToUri, samePath } from './workspace';
 
 export interface Doc { uri: string; file: string | null; a: Analysis }

@@ -50,6 +50,13 @@ export interface Diagnostic {
   frame?: string;
   /** Suggested fix for common mistakes. */
   hint?: string;
+  /** Kind of type error (`type-mismatch`, `arg-type`, `unknown-member`, ...). */
+  code?: string;
+}
+
+export interface CheckOptions {
+  /** Type checking after a successful compile. Default: `'basic'`. */
+  typeCheck?: 'off' | 'basic' | 'strict';
 }
 
 export interface CheckResult {
@@ -174,8 +181,8 @@ export declare function createServer(options?: KraslMcpOptions): McpServer;
 export declare function startStdioServer(options?: KraslMcpOptions): Promise<McpServer>;
 /** Merge explicit options over `KRASL_MCP_*` environment variables over defaults. */
 export declare function resolveConfig(options?: KraslMcpOptions, env?: NodeJS.ProcessEnv): ResolvedConfig;
-/** Parse and compile Krasl source, reporting problems as diagnostics. */
-export declare function checkSource(source: string, file?: string): CheckResult;
+/** Parse, compile and type-check Krasl source, reporting problems as diagnostics (type errors make it not ok). */
+export declare function checkSource(source: string, file?: string, options?: CheckOptions): CheckResult;
 /** Compile Krasl source to a JavaScript ES module. */
 export declare function compileSource(source: string, opts?: CompileOptions): CompileResult;
 /** Run a Krasl program in a child process with a timeout and output caps. */
