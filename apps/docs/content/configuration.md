@@ -13,13 +13,7 @@ import json from '@krasl/lang-json'
 export default { languagePlugins: [json] }
 ```
 
-Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`.
-
-With the compiler API, import `createLanguageRegistry` from `@krasl/krasl/language` and pass the registry as the `languageRegistry` option to `compile` or `compileAsync`. The synchronous Node module hook needs descriptors with synchronous transforms. The off-thread Node hook can reload descriptors from a JS config file. In the browser compiler, pass the registry to the compiler or call `configure({ languagePlugins: [json] })` before running source.
-
-A third-party descriptor declares a unique lowercase `id`, the current `apiVersion`, and either a `transform` or a `load` function that supplies a transform. A transform receives the embedded source, source location, compiler host, and target. It can return a value, generated JavaScript with imports, or a diagnostic with an offset into the embedded source. File dependencies returned by a transform are handed to the bundler for watch mode.
-
-An async entry point calls a descriptor's `load` function only when the source uses that language. For example, a descriptor can defer importing the MDX compiler with `load: async () => (await import('@krasl/lang-mdx')).default.transform`.
+Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`. See [Language plugins](language-plugins.md) for supported formats, browser setup, lazy loading, and the compiler API.
 
 ## Where the config lives
 

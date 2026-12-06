@@ -4,14 +4,8 @@ use "../lib/highlight" {highlight, useHighlighter}
 use "../lib/share" {encode, decode}
 use "../lib/playground_examples" {EXAMPLES}
 use "../components/Icons" {Play}
-use ts "../types.ts" { type EditorProps, type KraslBrowser, type Ref, type Route, type RouteProps }
-
-# the compiler + browser runtime are only downloaded when the playground is opened
-var krasl_browser: KraslBrowser? = nil
-async fn load_krasl() -> Promise[KraslBrowser] {
-  if krasl_browser == nil { krasl_browser = await js`import("@krasl/krasl/browser")` }
-  krasl_browser
-}
+use js "../lib/playground-compiler.ts" {loadPlaygroundCompiler}
+use ts "../types.ts" { type EditorProps, type Ref, type Route, type RouteProps }
 
 fn Editor({code, onChange, onRun}: EditorProps) -> Element {
   let colored = useHighlighter()   # plain text until Shiki is ready, then highlighted on every keystroke
@@ -69,17 +63,17 @@ export fn Playground({route}: RouteProps) -> Element {
   async fn run() -> Promise[nil] {
     setOut([])
     setStatus(["busy", "compiling"])
-    let k = await load_krasl()
-    k.setOutput((text, fd) => append(text, fd == 2 ? "err" : ""))
     let langs = [["py", "Python (Pyodide)"], ["r", "R (webR)"]].filter(([l]) => RegExp("\\b" + l + "(>|\\s*\{|`)|use " + l + "\\b").test(code))
     if len(langs) > 0 { append("loading " + " and ".join(langs.map(l => l[1])) + " on first use…\n", "note") }
-    setStatus(["busy", "running"])
     let t0 = performance.now()
     # js> console.log(...) lines show up in the output pane too
     let log = console.log
     console.log = (...xs) => { append(" ".join(xs.map(x => x is str ? x : repr(x))) + "\n", ""); log(...xs) }
     try {
+      let k = await loadPlaygroundCompiler()
+      k.setOutput((text, fd) => append(text, fd == 2 ? "err" : ""))
       let url = await k.compileToUrl(code, new URL("playground.krasl", location.href).href)
+      setStatus(["busy", "running"])
       await js`import(/* @vite-ignore */ url)`
       setStatus(["ok", "finished in {(performance.now() - t0) / 1000:.2f} s"])
     } catch e {

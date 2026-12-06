@@ -82,16 +82,7 @@ let settings = json'''
 print(settings.title)
 ```
 
-| Tags | Packages and result |
-| --- | --- |
-| `json`, `yaml` or `yml`, `toml` | `@krasl/lang-json`, `@krasl/lang-yaml`, `@krasl/lang-toml` return data values. |
-| `css`, `scss` | `@krasl/lang-css` returns validated stylesheet text. `@krasl/lang-scss` returns compiled CSS. |
-| `html`, `svg` | `@krasl/lang-html`, `@krasl/lang-svg` return validated markup text. |
-| `md` or `markdown`, `mdx` | `@krasl/lang-md` renders CommonMark as HTML with raw HTML escaped. `@krasl/lang-mdx` returns a component compiled from trusted MDX. |
-
-SCSS and MDX compile in Node and in Node-hosted bundlers. The remaining plugins also support the in-browser compiler. JSX and TSX keep their existing syntax and are included by the standard compiler through `@krasl/lang-jsx` and `@krasl/lang-tsx`.
-
-See [configuration](configuration.md#embedded-language-plugins) for installation and registration.
+See [Language plugins](language-plugins.md) for the format list, installation, and examples.
 
 ## Bindings
 

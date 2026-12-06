@@ -51,10 +51,12 @@ export interface NavItem {
 }
 
 /* ------------------------------------------------------------------ docs */
-export interface DocPage {
+export interface DocPageMeta {
   slug: string
   title: string
   group: string
+}
+export interface DocPage extends DocPageMeta {
   /** raw markdown, imported with ?raw */
   source: string
 }
@@ -150,12 +152,6 @@ export type RunState = 'idle' | 'busy' | 'ok' | 'bad'
 export type Status = [RunState, string]
 /** One chunk of playground output and its CSS class ("", "err" or "note"). */
 export type OutputChunk = [string, string]
-/** The browser build of the Krasl compiler and runtime (@krasl/krasl/browser), as the playground uses it. */
-export interface KraslBrowser {
-  setOutput(write: (text: string, fd: number) => void): void
-  compileToUrl(source: string, file: string): Promise<string>
-}
-
 /* ------------------------------------------------------------------ search */
 export type SearchKind = 'doc' | 'example' | 'playground'
 export interface SearchRecord {

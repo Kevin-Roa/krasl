@@ -6,6 +6,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLanguageRegistry } from '@krasl/krasl/language';
+import { languagePlugins } from '../language-plugins.js';
 // the parser class itself (not part of @krasl/krasl's public API) and the type checker; loaded by
 // URL so tsc doesn't type-check the compiler's sources as part of this project
 const parserUrl = new URL('../../../packages/krasl/src/compiler/parser.js', import.meta.url).href;
@@ -58,14 +60,15 @@ function walk(node, visit) {
 const errors = [];
 let functions = 0;
 let files = 0;
-const host = createNodeHost();
+const languageRegistry = createLanguageRegistry(languagePlugins);
+const host = createNodeHost({ languageRegistry });
 
 for (const file of kraslFiles(src)) {
   const name = relative(root, file).replaceAll('\\', '/');
   files++;
   let ast;
   try {
-    ast = new Parser(readFileSync(file, 'utf8'), file).parseProgram();
+    ast = new Parser(readFileSync(file, 'utf8'), file, { languageRegistry }).parseProgram();
   } catch (e) {
     errors.push(String(/** @type {Error} */ (e).message ?? e));
     continue;

@@ -20,6 +20,40 @@ print("R", r`paste(R.version$major, R.version$minor, sep = ".")`, "says hi via w
 let squares = [x * x for x in 1..=5]
 print("squares:", squares, "sum from Python:", py`sum(squares)`, "mean from R:", r`mean(squares)`)
 '''},
+  {name: "JSON, YAML, and TOML", code: '''
+let user = json"""
+{ "name": "Ada", "roles": ["reader", "editor"] }
+"""
+let permissions = yaml"""
+editor:
+  publish: true
+"""
+let settings = toml"""
+[site]
+title = "Krasl handbook"
+"""
+
+print(settings.site.title)
+print(user.name, "can publish:", permissions[user.roles[1]].publish)
+'''},
+  {name: "Markdown, CSS, HTML, and SVG", code: '''
+let intro = md"""
+## Welcome
+
+Write a **docs page** in Markdown.
+"""
+let stylesheet = css"""
+.badge { color: rebeccapurple; }
+"""
+let badge = html"""
+<span class="badge">Draft</span>
+"""
+let icon = svg"""
+<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+"""
+
+print(intro, stylesheet, badge, icon, sep="\\n")
+'''},
   {name: "NumPy statistics", code: '''
 use py numpy as np
 

@@ -243,7 +243,7 @@ export function createServer(options = {}) {
   // ------------------------------------------------------------- krasl_docs
   server.registerTool('krasl_docs', {
     title: 'Search and read the Krasl docs',
-    description: 'Search the Krasl documentation (pass `query`), read a page (pass `page`, optionally `section`), or list the pages (no arguments). Pages: getting-started, language, interop, react, bundlers, architecture.',
+    description: 'Search the Krasl documentation (pass `query`), read a page (pass `page`, optionally `section`), or list the pages (no arguments). Pages include getting-started, language, language-plugins, interop, react, bundlers, and architecture.',
     inputSchema: {
       query: z.string().optional().describe('Search terms, e.g. "pattern matching guard" or "numpy arrays".'),
       page: z.string().optional().describe('Page slug to read, e.g. "language".'),
