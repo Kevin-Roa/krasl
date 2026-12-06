@@ -20,7 +20,7 @@ import {
   FileChangeType,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { compile } from '@krasl/krasl/compiler';
+import { compileAsync } from '@krasl/krasl/compiler';
 import { KEYWORDS } from 'krasl-lexer';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -32,7 +32,8 @@ import {
   jsGlobal, jsGlobalNames, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES,
 } from '@krasl/krasl/types';
 import { buildEmbeddedDocument } from './embedded';
-import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo } from '../shared/protocol';
+import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo, WorkspaceTrustNotification } from '../shared/protocol';
+import { builtinTags, ProjectLanguagePlugins, type ProjectLanguages } from './language-plugins';
 import { Workspace, uriToPath, pathToUri, resolveUseFile, samePath, isKraslFile } from './workspace';
 import { Navigator, type Doc, type Target, ownerClass } from './navigation';
 import { semanticTokens, foldingRanges, selectionChain, TOKEN_TYPES, TOKEN_MODIFIERS } from './structure';
@@ -84,13 +85,17 @@ function mergeSettings(s: Partial<Settings> | undefined): Settings {
 const cache = new Map<string, { version: number; analysis: Analysis }>();
 const analysisFile = new WeakMap<Analysis, string>();
 const ws = new Workspace();
+const languagePlugins = new ProjectLanguagePlugins();
+let trusted = false;
+ws.languageRegistryFor = file => languagePlugins.registry(file);
 
 function analysisFor(doc: TextDocument): Analysis {
   const hit = cache.get(doc.uri);
-  if (hit && hit.version === doc.version) return hit.analysis;
+  const languageRegistry = languagePlugins.registry(uriToPath(doc.uri));
+  if (hit && hit.version === doc.version && hit.analysis.languageRegistry === languageRegistry) return hit.analysis;
   let analysis: Analysis;
   try {
-    analysis = analyze(doc.getText());
+    analysis = analyze(doc.getText(), { languageRegistry });
   } catch (e) {
     connection.console.error(`krasl: analysis failed: ${(e as Error).stack ?? e}`);
     analysis = analyze('');
@@ -262,12 +267,14 @@ function membersAt(a: Analysis, objStart: number, memberStart: number): MemberIn
 
 connection.onInitialize((params: InitializeParams): InitializeResult => {
   canPullConfig = !!params.capabilities.workspace?.configuration;
-  const init = params.initializationOptions as Partial<Settings> | undefined;
+  const init = params.initializationOptions as (Partial<Settings> & { workspaceTrusted?: boolean }) | undefined;
   if (init) settings = mergeSettings(init);
   const roots: string[] = [];
   for (const f of params.workspaceFolders ?? []) { const p = uriToPath(f.uri); if (p) roots.push(p); }
   if (!roots.length && params.rootUri) { const p = uriToPath(params.rootUri); if (p) roots.push(p); }
   ws.setRoots(roots);
+  trusted = init?.workspaceTrusted === true;
+  languagePlugins.reset(ws.roots, trusted);
   return {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
@@ -309,8 +316,16 @@ connection.onInitialized(() => {
       const roots = ws.roots.filter((r) => !e.removed.some((f) => { const p = uriToPath(f.uri); return p && samePath(p, r); }));
       for (const f of e.added) { const p = uriToPath(f.uri); if (p) roots.push(p); }
       ws.setRoots(roots);
+      languagePlugins.reset(ws.roots, trusted);
+      for (const d of documents.all()) scheduleValidation(d);
     });
   } catch { /* client without workspace folder support */ }
+});
+connection.onNotification(WorkspaceTrustNotification, (value: boolean) => {
+  if ((value === true) === trusted) return;
+  trusted = value === true;
+  languagePlugins.reset(ws.roots, trusted);
+  for (const d of documents.all()) scheduleValidation(d);
 });
 connection.onDidChangeConfiguration(async (change) => {
   if (canPullConfig) await refreshSettings();
@@ -319,10 +334,14 @@ connection.onDidChangeConfiguration(async (change) => {
   try { connection.languages.inlayHint.refresh(); } catch { /* optional */ }
 });
 connection.onDidChangeWatchedFiles((e) => {
+  let configChanged = false;
   for (const c of e.changes) {
     const p = uriToPath(c.uri);
-    if (p && isKraslFile(p)) ws.changed(p, c.type === FileChangeType.Deleted);
+    if (!p) continue;
+    if (isKraslFile(p)) ws.changed(p, c.type === FileChangeType.Deleted);
+    if (/^(?:krasl\.config\.(?:js|mjs|cjs|json)|package\.json)$/.test(path.basename(p))) configChanged = true;
   }
+  if (configChanged) languagePlugins.invalidate();
   for (const d of documents.all()) scheduleValidation(d);
 });
 
@@ -333,16 +352,16 @@ const timers = new Map<string, ReturnType<typeof setTimeout>>();
 function scheduleValidation(doc: TextDocument): void {
   const t = timers.get(doc.uri);
   if (t) clearTimeout(t);
-  timers.set(doc.uri, setTimeout(() => { timers.delete(doc.uri); validate(doc); }, Math.max(0, settings.diagnostics.delay)));
+  timers.set(doc.uri, setTimeout(() => { timers.delete(doc.uri); void validate(doc); }, Math.max(0, settings.diagnostics.delay)));
 }
 
-function compileDiagnostics(text: string, file: string, a: Analysis): Diagnostic[] {
+async function compileDiagnostics(text: string, file: string, a: Analysis, project?: ProjectLanguages): Promise<Diagnostic[]> {
   try {
-    compile(text, { file });
+    await compileAsync(text, { ...project?.options, file });
     return [];
   } catch (err) {
     const e = err as Error & { code?: string; line?: number; col?: number };
-    if (e.code === 'KRASL_UNREGISTERED_LANGUAGE_PLUGIN') return [];
+    if (e.code === 'KRASL_UNREGISTERED_LANGUAGE_PLUGIN' && !project?.tags) return [];
     const first = String(e.message ?? e).split('\n')[0];
     const message = first.replace(/^.*?:\d+:\d+:\s*/, '');
     if (typeof e.line === 'number' && e.line > 0) {
@@ -356,7 +375,7 @@ function compileDiagnostics(text: string, file: string, a: Analysis): Diagnostic
       return [{
         severity: DiagnosticSeverity.Error,
         range: { start: positionAt(a, Math.min(off, lineEnd)), end: positionAt(a, Math.min(Math.max(end, off), Math.max(lineEnd, off))) },
-        message, source: 'krasl', code: /cannot reassign/.test(message) ? 'let-reassign' : undefined,
+        message, source: 'krasl', code: /cannot reassign/.test(message) ? 'let-reassign' : e.code,
       }];
     }
     return [{
@@ -377,21 +396,31 @@ function issueToDiagnostic(a: Analysis, i: Issue): Diagnostic {
   };
 }
 
-function allDiagnostics(doc: TextDocument): Diagnostic[] {
+async function allDiagnostics(doc: TextDocument, project?: ProjectLanguages): Promise<Diagnostic[]> {
   const d = docOf(doc);
-  const out = compileDiagnostics(doc.getText(), d.file ?? doc.uri, d.a);
+  const out = await compileDiagnostics(doc.getText(), d.file ?? doc.uri, d.a, project);
+  if (project?.error) out.push({
+    severity: DiagnosticSeverity.Warning, source: 'krasl', code: 'language-plugin-config',
+    range: range(d.a, 0, 0), message: project.error,
+  });
   try { if (settings.diagnostics.unused) for (const i of unusedIssues(d.a)) out.push(issueToDiagnostic(d.a, i)); } catch (e) { connection.console.error(`krasl: unused check failed: ${(e as Error).stack ?? e}`); }
   try { for (const i of typeIssues(d.a, settings.typeCheck)) out.push(issueToDiagnostic(d.a, i)); } catch (e) { connection.console.error(`krasl: type check failed: ${(e as Error).stack ?? e}`); }
   return out;
 }
 
-function validate(doc: TextDocument): void {
+async function validate(doc: TextDocument): Promise<void> {
   if (!documents.get(doc.uri)) return;
   if (!settings.diagnostics.enable) { void connection.sendDiagnostics({ uri: doc.uri, diagnostics: [] }); return; }
-  void connection.sendDiagnostics({ uri: doc.uri, version: doc.version, diagnostics: allDiagnostics(doc) });
+  const version = doc.version;
+  const generation = languagePlugins.generation;
+  const current = () => documents.get(doc.uri)?.version === version && languagePlugins.generation === generation;
+  const project = await languagePlugins.prepare(uriToPath(doc.uri));
+  if (!current()) return;
+  const diagnostics = await allDiagnostics(doc, project);
+  if (current() && settings.diagnostics.enable) void connection.sendDiagnostics({ uri: doc.uri, version, diagnostics });
 }
 
-documents.onDidOpen((e) => { const p = uriToPath(e.document.uri); if (p) ws.addFile(p); validate(e.document); });
+documents.onDidOpen((e) => { const p = uriToPath(e.document.uri); if (p) ws.addFile(p); void validate(e.document); });
 documents.onDidChangeContent((e) => scheduleValidation(e.document));
 documents.onDidClose((e) => {
   cache.delete(e.document.uri);
@@ -481,10 +510,11 @@ function usePathCompletions(doc: Doc, lineText: string, position: { line: number
   return [];
 }
 
-connection.onCompletion((params) => {
+connection.onCompletion(async (params) => {
   const td = documents.get(params.textDocument.uri);
   if (!td) return [];
   try {
+    const project = await languagePlugins.prepare(uriToPath(td.uri));
     const doc = docOf(td);
     const a = doc.a;
     const off = offsetAt(a, params.position.line, params.position.character);
@@ -494,6 +524,7 @@ connection.onCompletion((params) => {
     if (inComment(a, off)) return [];
     const region = regionAt(a, off);
     if (region) {
+      if (region.mode === 'plugin') return [];
       // inside foreign code, Krasl variables are passed in; the client adds the embedded
       // language's own completions (request forwarding)
       const items = visibleSymbols(a, region.tokStart).filter((s) => s.kind !== 'class' || region.lang === 'js' || region.lang === 'ts').map((s) => ({ ...symbolItem(a, s, '~'), detail: `(krasl) ${s.detail}` }));
@@ -553,6 +584,14 @@ connection.onCompletion((params) => {
     if (settings.completion.snippets) {
       for (const [label, body, detail] of SNIPPETS) {
         items.push({ label, kind: CompletionItemKind.Snippet, insertText: body, insertTextFormat: InsertTextFormat.Snippet, detail, sortText: '5' + label });
+      }
+      for (const [tag, language] of project?.tags ?? builtinTags) {
+        const label = `${tag}'''`;
+        items.push({
+          label, kind: CompletionItemKind.Snippet, insertText: `${label}\n$0\n'''`,
+          insertTextFormat: InsertTextFormat.Snippet,
+          detail: `Language plugin embed (${language.id})`, sortText: '5' + label,
+        });
       }
     }
     return items;
@@ -664,14 +703,23 @@ function useHover(doc: Doc, sym: Sym): string {
   return lines.join('\n\n');
 }
 
-connection.onHover((params): Hover | null => {
+connection.onHover(async (params): Promise<Hover | null> => {
   const td = documents.get(params.textDocument.uri);
   if (!td) return null;
   try {
+    const project = await languagePlugins.prepare(uriToPath(td.uri));
     const doc = docOf(td);
     const a = doc.a;
     const off = offsetAt(a, params.position.line, params.position.character);
     if (inComment(a, off)) return null;
+    const embed = a.regions.find(r => r.mode === 'plugin' && r.tokStart <= off && off < r.tokStart + r.tag.length);
+    if (embed) {
+      const language = project?.tags?.get(embed.tag) ?? builtinTags.get(embed.tag);
+      if (language) return {
+        contents: md(`**${embed.tag}** · language plugin (${language.id})`),
+        range: range(a, embed.tokStart, embed.tokStart + embed.tag.length),
+      };
+    }
     // `use` specs
     const useSym = a.symbols.find((s) => s.use && s.use.specStart <= off && off <= s.use.specEnd);
     if (useSym) return { contents: md(useHover(doc, useSym)), range: range(a, useSym.use!.specStart, useSym.use!.specEnd) };
@@ -1136,23 +1184,28 @@ connection.languages.callHierarchy.onOutgoingCalls((params) => {
 
 // ------------------------------------------------------------------ custom requests
 
-connection.onRequest(EmbeddedDocumentRequest, (params: EmbeddedDocumentParams): EmbeddedDocument | null => {
+connection.onRequest(EmbeddedDocumentRequest, async (params: EmbeddedDocumentParams): Promise<EmbeddedDocument | null> => {
   const td = documents.get(params.textDocument.uri);
   if (!td) return null;
   try {
-    return buildEmbeddedDocument(analysisFor(td), params.position.line, params.position.character);
+    const project = await languagePlugins.prepare(uriToPath(td.uri));
+    return buildEmbeddedDocument(analysisFor(td), params.position.line, params.position.character, project?.tags);
   } catch (e) {
     connection.console.error(`krasl: embeddedDocument failed: ${(e as Error).stack ?? e}`);
     return null;
   }
 });
 
-connection.onRequest(FileInfoRequest, (params: { textDocument: { uri: string } }): FileInfo | null => {
+connection.onRequest(FileInfoRequest, async (params: { textDocument: { uri: string } }): Promise<FileInfo | null> => {
   const td = documents.get(params.textDocument.uri);
   if (!td) return null;
+  const project = await languagePlugins.prepare(uriToPath(td.uri));
   const a = analysisFor(td);
   const langs = new Set<string>();
-  for (const r of a.regions) langs.add(r.jsx ? (r.lang === 'ts' ? 'tsx' : 'jsx') : r.lang);
+  for (const r of a.regions) {
+    const id = r.mode === 'plugin' ? (project?.tags?.get(r.tag) ?? builtinTags.get(r.tag))?.id : undefined;
+    langs.add(id ?? (r.jsx ? (r.lang === 'ts' ? 'tsx' : 'jsx') : r.lang));
+  }
   for (const s of a.symbols) if (s.use && s.use.lang !== 'krasl') langs.add(s.use.lang);
   return {
     languages: [...langs].sort(),

@@ -31,7 +31,4 @@ export const SNIPPETS: Array<[string, string, string]> = [
   ['jsx{', 'jsx {\n\t$0\n}', 'JSX block'],
   ['fnpy', 'fn ${1:name}(${2:params}) py {\n\t$0\n}', 'function with a Python body'],
   ['"""sql', '"""sql\n${0}\n"""', 'SQL string (language-tagged)'],
-  ...['css', 'scss', 'html', 'json', 'yaml', 'toml', 'md', 'mdx', 'svg'].map(
-    (tag): [string, string, string] => [`${tag}'''`, `${tag}'''\n$0\n'''`, `Embed with @krasl/lang-${tag}`],
-  ),
 ];

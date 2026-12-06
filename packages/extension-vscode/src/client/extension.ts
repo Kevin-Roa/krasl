@@ -12,7 +12,7 @@ import {
 } from 'vscode-languageclient/node';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { EmbeddedDocumentRequest, type EmbeddedDocument, type EmbeddedDocumentParams, FileInfoRequest, type FileInfo } from '../shared/protocol';
+import { EmbeddedDocumentRequest, type EmbeddedDocument, type EmbeddedDocumentParams, FileInfoRequest, type FileInfo, WorkspaceTrustNotification } from '../shared/protocol';
 
 const SCHEME = 'krasl-embedded';
 let client: LanguageClient | undefined;
@@ -31,7 +31,8 @@ class VirtualDocuments implements vscode.TextDocumentContentProvider {
   /** Mirror `emb` for `original` and wait until VS Code sees the new content. */
   async sync(original: vscode.Uri, emb: EmbeddedDocument): Promise<vscode.Uri> {
     const base = (original.path.split('/').pop() ?? 'document').replace(/\.[^.]*$/, '');
-    const uri = vscode.Uri.from({ scheme: SCHEME, path: `/${emb.languageId}/${hash(original.toString())}/${base}${emb.ext}` });
+    const fragment = emb.fragment === undefined ? '' : `/${emb.fragment}`;
+    const uri = vscode.Uri.from({ scheme: SCHEME, path: `/${emb.languageId}/${hash(original.toString())}${fragment}/${base}${emb.ext}` });
     const key = uri.toString();
     if (this.contents.get(key) === emb.content) return uri;
     this.contents.set(key, emb.content);
@@ -113,6 +114,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const emb = await client.sendRequest<EmbeddedDocument | null>(EmbeddedDocumentRequest, params);
       if (!emb) return null;
       const uri = await virtualDocs.sync(document.uri, emb);
+      if (emb.fragment !== undefined) {
+        const virtual = await vscode.workspace.openTextDocument(uri);
+        if (virtual.languageId !== emb.languageId) await vscode.languages.setTextDocumentLanguage(virtual, emb.languageId);
+      }
       return { emb, uri, pos: new vscode.Position(emb.position.line, emb.position.character) };
     } catch {
       return null;
@@ -194,10 +199,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const config = vscode.workspace.getConfiguration('krasl');
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.{krasl,kr}');
-  context.subscriptions.push(watcher);
+  const pluginWatcher = vscode.workspace.createFileSystemWatcher('**/{krasl.config.js,krasl.config.mjs,krasl.config.cjs,krasl.config.json,package.json}');
+  context.subscriptions.push(watcher, pluginWatcher);
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ language: 'krasl', scheme: 'file' }, { language: 'krasl', scheme: 'untitled' }],
-    synchronize: { configurationSection: 'krasl', fileEvents: watcher },
+    synchronize: { configurationSection: 'krasl', fileEvents: [watcher, pluginWatcher] },
     initializationOptions: {
       diagnostics: config.get('diagnostics'),
       completion: config.get('completion'),
@@ -205,6 +211,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       inlayHints: config.get('inlayHints'),
       format: config.get('format'),
       codeLens: config.get('codeLens'),
+      workspaceTrusted: vscode.workspace.isTrusted,
     },
     outputChannelName: 'Krasl Language Server',
     middleware,
@@ -215,8 +222,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('krasl.restartServer', async () => { if (client) await client.restart(); }),
     vscode.commands.registerCommand('krasl.runFile', (arg?: string | vscode.Uri) => runFile(arg)),
   );
-  setupStatus(context);
+  setupStatus(context, pluginWatcher);
+  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => {
+    if (client?.isRunning()) void client.sendNotification(WorkspaceTrustNotification, true);
+  }));
   await client.start();
+  if (vscode.workspace.isTrusted) await client.sendNotification(WorkspaceTrustNotification, true);
 }
 
 // ------------------------------------------------------------------ run file
@@ -259,7 +270,7 @@ async function runFile(arg?: string | vscode.Uri): Promise<void> {
 
 // ------------------------------------------------------------------ language status
 
-function setupStatus(context: vscode.ExtensionContext): void {
+function setupStatus(context: vscode.ExtensionContext, pluginWatcher: vscode.FileSystemWatcher): void {
   const item = vscode.languages.createLanguageStatusItem('krasl.status', { language: 'krasl' });
   item.name = 'Krasl';
   item.text = 'Krasl';
@@ -282,6 +293,10 @@ function setupStatus(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.window.onDidChangeActiveTextEditor(update),
     vscode.workspace.onDidChangeTextDocument((e) => { if (e.document === vscode.window.activeTextEditor?.document) update(); }),
+    pluginWatcher.onDidCreate(update),
+    pluginWatcher.onDidChange(update),
+    pluginWatcher.onDidDelete(update),
+    vscode.workspace.onDidGrantWorkspaceTrust(update),
   );
   update();
 }

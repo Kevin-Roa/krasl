@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import krasl from '@krasl/plugin-vite';
-import { languagePlugins } from './language-plugins.js';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const examplesDir = join(repo, 'examples');
@@ -60,7 +59,7 @@ export const images = { ${entries.join(', ')} };`;
 
 export default defineConfig({
   base: './',
-  plugins: [krasl({ languagePlugins }), exampleOutputs()],
+  plugins: [krasl(), exampleOutputs()],
   optimizeDeps: {
     // Pre-optimize dependencies behind the playground's lazy compiler and format imports.
     // Discovering them after the page loads can make Vite reload while a program is running.

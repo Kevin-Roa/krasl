@@ -173,3 +173,5 @@ export default {
 ```
 
 Use `words'''` with that config to get a list of words. A transform can also return generated JavaScript with namespace imports, report files for bundler watch mode, or return `{ kind: 'error', message, offset }` to point at a character in the embedded source. The transform receives the source, file, starting line and column, compiler host, target, and JSX import source. JavaScript config files and plugin transforms execute with the compiler's permissions.
+
+To choose the language mode for VS Code completions and hovers inside an embed, add optional `editor` metadata to the descriptor. See [Language plugin embeds in VS Code](editor.md#language-plugin-embeds).

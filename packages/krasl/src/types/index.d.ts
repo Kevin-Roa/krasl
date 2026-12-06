@@ -178,12 +178,12 @@ export interface Scope {
 }
 
 export interface Region {
-  /** canonical language: py | r | lua | js | ts */
+  /** Canonical foreign language, or the written tag for a plugin embed. */
   lang: string;
   /** tag as written: py, python, jsx, ... */
   tag: string;
   jsx: boolean;
-  mode: 'block' | 'line' | 'inline';
+  mode: 'block' | 'line' | 'inline' | 'plugin';
   /** offsets of the foreign code itself (between the braces / backticks, after `>`) */
   start: number;
   end: number;

@@ -2,6 +2,7 @@
 
 /** `krasl/embeddedDocument`: if a position is inside embedded foreign code, describe it. */
 export const EmbeddedDocumentRequest = 'krasl/embeddedDocument';
+export const WorkspaceTrustNotification = 'krasl/workspaceTrust';
 
 export interface EmbeddedDocumentParams {
   textDocument: { uri: string };
@@ -13,10 +14,13 @@ export interface EmbeddedDocument {
   languageId: string;
   /** file extension for the virtual document (`.py`, `.tsx`, ...) */
   ext: string;
+  /** Plugin fragments use separate virtual documents for each embed. */
+  fragment?: number;
   /**
    * All embedded code of that language in the document, concatenated (Python, R and Lua share
    * one namespace per Krasl module, so earlier blocks are context for later ones), dedented,
    * with function bodies wrapped in a function header that declares the Krasl parameters.
+   * A plugin embed is sent by itself with its original indentation.
    */
   content: string;
   /** the requested position, in `content` coordinates */
@@ -32,7 +36,7 @@ export interface EmbeddedDocument {
 export const FileInfoRequest = 'krasl/fileInfo';
 
 export interface FileInfo {
-  /** embedded / imported foreign languages used by the file (py, r, lua, js, ts, jsx, tsx) */
+  /** Embedded or imported languages used by the file, including plugin IDs. */
   languages: string[];
   /** number of declarations */
   declarations: number;

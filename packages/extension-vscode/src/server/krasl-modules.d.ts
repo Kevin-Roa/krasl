@@ -27,3 +27,11 @@ declare module 'krasl-lexer' {
     next(): Token;
   }
 }
+
+declare module 'krasl-config-loader' {
+  export function findConfigFile(cwd: string, options: {
+    stopAt: string;
+    useEnv: boolean;
+    warn: (message: string) => void;
+  }): { file: string } | null;
+}

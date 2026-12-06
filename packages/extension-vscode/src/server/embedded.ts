@@ -2,6 +2,7 @@
 // extensions for completion and hover inside embedded foreign code ("request forwarding").
 import type { EmbeddedDocument } from '../shared/protocol';
 import { type Analysis, type Region, offsetAt, positionAt, regionAt } from '@krasl/krasl/types';
+import { builtinTags, type EditorLanguage } from './language-plugins';
 
 interface Group { languageId: string; ext: string }
 
@@ -26,12 +27,23 @@ function fnWrapper(lang: string, name: string, params: string[]): { head: string
   }
 }
 
-export function buildEmbeddedDocument(a: Analysis, line: number, character: number): EmbeddedDocument | null {
+export function buildEmbeddedDocument(a: Analysis, line: number, character: number, tags?: ReadonlyMap<string, EditorLanguage>): EmbeddedDocument | null {
   const off = offsetAt(a, line, character);
   const target = regionAt(a, off);
   if (!target) return null;
+  if (target.mode === 'plugin') {
+    const editor = tags?.get(target.tag) ?? builtinTags.get(target.tag);
+    if (!editor) return null;
+    const first = positionAt(a, target.start);
+    const content = a.src.slice(target.start, target.end);
+    return {
+      languageId: editor.languageId, ext: editor.ext, fragment: a.regions.indexOf(target),
+      content, position: { line: line - first.line, character },
+      lines: content.split('\n').map((_, index) => [first.line + index, 0]),
+    };
+  }
   const group = groupOf(target);
-  const regions = a.regions.filter((r) => { const g = groupOf(r); return g.languageId === group.languageId; });
+  const regions = a.regions.filter(r => r.mode !== 'plugin' && groupOf(r).languageId === group.languageId);
 
   const out: string[] = [];
   const lines: Array<[number, number] | null> = [];

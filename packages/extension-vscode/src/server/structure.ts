@@ -38,6 +38,7 @@ function modsOf(s: Sym): number {
 export function semanticTokens(a: Analysis): number[] {
   const entries: Array<[number, number, number, number]> = []; // start, length, type, modifiers
   const inForeign = (off: number) => !!regionAt(a, off);
+  for (const r of a.regions) if (r.mode === 'plugin') entries.push([r.tokStart, r.tag.length, T.namespace, M.foreign]);
   for (const s of a.symbols) {
     if (s.end <= s.start || a.src.slice(s.start, s.end) !== s.name || inForeign(s.start)) continue;
     entries.push([s.start, s.end - s.start, typeOfKind(s.kind), modsOf(s) | M.declaration]);

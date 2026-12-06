@@ -37,6 +37,8 @@ interface LanguagePluginMetadata {
   readonly apiVersion: typeof LANGUAGE_PLUGIN_API_VERSION;
   readonly aliases?: readonly string[];
   readonly resultType?: 'string';
+  /** Optional language mode and virtual filename extension for editor request forwarding. */
+  readonly editor?: { readonly languageId: string; readonly extension?: string };
 }
 
 export type LanguagePlugin = LanguagePluginMetadata & (

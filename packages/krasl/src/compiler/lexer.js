@@ -47,6 +47,7 @@ export class Lexer {
     this.prevType = null; // type/value of previous token, for context decisions
     this.prevValue = null;
     this.noForeignBlock = false; // set by the parser in condition contexts
+    this.allowUnterminatedEmbeds = false;
     if (this.src.startsWith('#!')) { while (this.pos < this.src.length && this.src[this.pos] !== '\n') this.pos++; }
   }
 
@@ -153,11 +154,11 @@ export class Lexer {
 
   lexLanguageEmbed(tag, start, delimiter, bodyStart) {
     const match = embedEnd(this.src, delimiter, bodyStart);
-    if (!match) throw this.error(`unterminated ${tag} embed (expected closing triple quotes on their own line)`, start);
-    this.pos = match.index + match[0].length;
+    if (!match && !this.allowUnterminatedEmbeds) throw this.error(`unterminated ${tag} embed (expected closing triple quotes on their own line)`, start);
+    this.pos = match ? match.index + match[0].length : this.src.length;
     return this.mk('languageEmbed', {
       tag,
-      source: this.src.slice(bodyStart, match.index),
+      source: this.src.slice(bodyStart, match?.index),
       sourceLine: this.loc(bodyStart).line,
     }, start);
   }

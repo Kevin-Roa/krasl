@@ -19,10 +19,10 @@ const diagnostics = new Map(); // uri -> latest diagnostics
 const waiters = [];
 const serverErrors = []; // window/logMessage errors (the server logs caught exceptions there)
 
-function waitForDiagnostics(uri, timeout = 5000) {
+function waitForDiagnostics(uri, timeout = 5000, matches = () => true) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`no diagnostics for ${uri}`)), timeout);
-    waiters.push({ uri, resolve: (d) => { clearTimeout(timer); resolve(d); } });
+    waiters.push({ uri, matches, resolve: (d) => { clearTimeout(timer); resolve(d); } });
   });
 }
 
@@ -53,7 +53,7 @@ before(async () => {
   conn.onNotification('textDocument/publishDiagnostics', (p) => {
     diagnostics.set(p.uri, p.diagnostics);
     for (let k = waiters.length - 1; k >= 0; k--) {
-      if (waiters[k].uri === p.uri) { waiters[k].resolve(p.diagnostics); waiters.splice(k, 1); }
+      if (waiters[k].uri === p.uri && waiters[k].matches(p.diagnostics)) { waiters[k].resolve(p.diagnostics); waiters.splice(k, 1); }
     }
   });
   conn.onRequest('workspace/configuration', () => [{}]);
@@ -93,6 +93,83 @@ test('diagnostics: compile errors beyond parsing (let reassignment), and a clean
   assert.match(d[0].message, /cannot reassign 'x'/);
   const good = open('good.krasl', 'fn add(a, b) => a + b\nprint(add(1, 2))\npy> import math\n');
   assert.deepEqual(await good.wait, []);
+});
+
+test('built-in plugin embeds forward individually with their indentation intact', async () => {
+  const text = "let one = yml'''\n  one: 1\n'''\nlet two = yml'''\n    two: 2";
+  const { uri, wait } = open('format-embeds.krasl', text);
+  assert.match((await wait).find(d => d.severity === 1)?.message ?? '', /unterminated yml embed/);
+  const embedded = (position) => conn.sendRequest('krasl/embeddedDocument', { textDocument: { uri }, position });
+  const first = await embedded({ line: 1, character: 3 });
+  const second = await embedded({ line: 4, character: 5 });
+  assert.equal(first.languageId, 'yaml');
+  assert.equal(first.content, '  one: 1\n');
+  assert.deepEqual(first.position, { line: 0, character: 3 });
+  assert.deepEqual(first.lines[0], [1, 0]);
+  assert.equal(second.content, '    two: 2');
+  assert.notEqual(first.fragment, second.fragment);
+  assert.equal(await embedded({ line: 2, character: 0 }), null);
+});
+
+test('trusted workspace plugin configs supply aliases, diagnostics and forwarding and reload on save', async () => {
+  const project = path.join(tmp, 'plugins');
+  fs.mkdirSync(project);
+  const config = path.join(project, 'krasl.config.cjs');
+  const marker = path.join(project, 'loaded.txt');
+  const configText = alias => `
+    require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'loaded');
+    module.exports = { languagePlugins: [{
+      id: 'report',
+      aliases: [${JSON.stringify(alias)}],
+      apiVersion: 1,
+      resultType: 'string',
+      editor: { languageId: 'jsonc', extension: '.jsonc' },
+      load: async () => ({ source }) =>
+        source.includes('invalid')
+          ? { kind: 'error', message: 'invalid report', offset: source.indexOf('invalid') }
+          : { kind: 'value', value: source }
+    }] };
+  `;
+  fs.writeFileSync(config, configText('reports'));
+  const text = "let data = reports'''\n    invalid\n'''\nlet n: int = reports'''\n    valid\n'''\n";
+  const { uri, wait } = open('plugins/report.krasl', text);
+  const textDocument = { uri };
+  const complete = position => conn.sendRequest('textDocument/completion', { textDocument, position });
+  const embedded = position => conn.sendRequest('krasl/embeddedDocument', { textDocument, position });
+  await wait;
+  assert.ok(!fs.existsSync(marker), 'Restricted Mode must not execute project config');
+  assert.equal(await embedded({ line: 1, character: 4 }), null);
+
+  const diagnosed = waitForDiagnostics(uri, 5000, items => items.some(d => /invalid report/.test(d.message)));
+  conn.sendNotification('krasl/workspaceTrust', true);
+  const diagnostics = await diagnosed;
+  assert.ok(fs.existsSync(marker));
+  const formatError = diagnostics.find(d => /invalid report/.test(d.message));
+  assert.deepEqual(formatError.range.start, { line: 1, character: 4 });
+  assert.ok(diagnostics.some(d => /str.*int/.test(d.message)), JSON.stringify(diagnostics));
+  const items = await complete({ line: 6, character: 0 });
+  assert.ok(items.some(i => i.label === "report'''"));
+  assert.ok(items.some(i => i.label === "reports'''"));
+  assert.deepEqual(await complete({ line: 1, character: 4 }), []);
+  const projection = await embedded({ line: 1, character: 4 });
+  assert.equal(projection.languageId, 'jsonc');
+  assert.equal(projection.ext, '.jsonc');
+  assert.equal(projection.content, '    invalid\n');
+  assert.deepEqual((await conn.sendRequest('krasl/fileInfo', { textDocument })).languages, ['report']);
+  const hover = await conn.sendRequest('textDocument/hover', { textDocument, position: { line: 0, character: 12 } });
+  assert.match(hover.contents.value, /language plugin \(report\)/);
+  const outside = open('outside.krasl', 'let x = 1\n');
+  await outside.wait;
+  const outsideItems = await conn.sendRequest('textDocument/completion', { textDocument: { uri: outside.uri }, position: { line: 1, character: 0 } });
+  assert.ok(!outsideItems.some(i => i.label === "reports'''"));
+
+  fs.writeFileSync(config, configText('new_report'));
+  const reloaded = waitForDiagnostics(uri, 5000, items => items.some(d => d.code === 'KRASL_UNREGISTERED_LANGUAGE_PLUGIN'));
+  conn.sendNotification('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(config).toString(), type: 2 }] });
+  await reloaded;
+  const updated = await complete({ line: 6, character: 0 });
+  assert.ok(updated.some(i => i.label === "new_report'''"));
+  assert.ok(!updated.some(i => i.label === "reports'''"));
 });
 
 const MAIN = `use "./geometry" { area }

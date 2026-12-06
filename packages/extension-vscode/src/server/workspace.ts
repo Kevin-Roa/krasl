@@ -6,6 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { type Analysis, type Sym, analyze } from '@krasl/krasl/types';
+import type { LanguageRegistry } from '@krasl/krasl/language';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', '.vscode-test', 'coverage', '.next', '.turbo', '__pycache__', '.venv', 'venv']);
 const MAX_FILES = 5000;
@@ -44,6 +45,7 @@ export class Workspace {
   private cache = new Map<string, { mtime: number; analysis: Analysis }>();
   /** analyses of open documents, keyed by normalised path (provided by the server) */
   openAnalysis: (file: string) => Analysis | null = () => null;
+  languageRegistryFor: (file: string) => LanguageRegistry | undefined = () => undefined;
 
   setRoots(roots: string[]): void {
     this.roots = roots.map((r) => path.normalize(r));
@@ -92,8 +94,9 @@ export class Workspace {
     try {
       const st = fs.statSync(f);
       const hit = this.cache.get(f);
-      if (hit && hit.mtime === st.mtimeMs) return hit.analysis;
-      const analysis = analyze(fs.readFileSync(f, 'utf8'));
+      const languageRegistry = this.languageRegistryFor(f);
+      if (hit && hit.mtime === st.mtimeMs && hit.analysis.languageRegistry === languageRegistry) return hit.analysis;
+      const analysis = analyze(fs.readFileSync(f, 'utf8'), { languageRegistry });
       this.cache.set(f, { mtime: st.mtimeMs, analysis });
       return analysis;
     } catch {
