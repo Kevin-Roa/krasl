@@ -71,6 +71,28 @@ let style = '''css
 
 Compatibility note: a triple-quoted string whose first line is a single word, such as `"""Hello` followed by a newline, now reads that word as a tag. Move the word to the next line if it is meant as text.
 
+## Language plugin embeds
+
+Put the tag before the quotes to compile the body with a registered language plugin. The opening quotes are followed by a newline, and the matching closing quotes go on their own line. Both `'''` and `"""` delimiters preserve the body's indentation and pass the text to the plugin without Krasl interpolation.
+
+```krasl
+let settings = json'''
+  { "title": "Hello", "count": 3 }
+'''
+print(settings.title)
+```
+
+| Tags | Packages and result |
+| --- | --- |
+| `json`, `yaml` or `yml`, `toml` | `@krasl/lang-json`, `@krasl/lang-yaml`, `@krasl/lang-toml` return data values. |
+| `css`, `scss` | `@krasl/lang-css` returns validated stylesheet text. `@krasl/lang-scss` returns compiled CSS. |
+| `html`, `svg` | `@krasl/lang-html`, `@krasl/lang-svg` return validated markup text. |
+| `md` or `markdown`, `mdx` | `@krasl/lang-md` renders CommonMark as HTML with raw HTML escaped. `@krasl/lang-mdx` returns a component compiled from trusted MDX. |
+
+SCSS and MDX compile in Node and in Node-hosted bundlers. The remaining plugins also support the in-browser compiler. JSX and TSX keep their existing syntax and are included by the standard compiler through `@krasl/lang-jsx` and `@krasl/lang-tsx`.
+
+See [configuration](configuration.md#embedded-language-plugins) for installation and registration.
+
 ## Bindings
 
 ```krasl

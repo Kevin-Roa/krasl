@@ -21,8 +21,8 @@ const BINARY_PREC = {
   '**': 15,
 };
 
-export function parse(src, file) {
-  return new Parser(src, file).parseProgram();
+export function parse(src, file, opts) {
+  return new Parser(src, file, opts).parseProgram();
 }
 
 export class Parser {
@@ -32,6 +32,8 @@ export class Parser {
     this.src = this.lx.src;
     this.parenStack = [false];
     this.posOffset = opts.posOffset || 0;
+    this.lineOffset = opts.lineOffset || 0;
+    this.languageRegistry = opts.languageRegistry;
     this.prevEnd = 0; // end offset of the last consumed token
     this.typeMode = 'annotation'; // 'expr' after `as` / `satisfies`: a `?` may be a ternary
     this.inExtendsClause = false; // `A extends B ? X : Y`: `?` ends B
@@ -1226,6 +1228,11 @@ export class Parser {
       case 'bigint': this.advance(); return this.node('BigInt', t, { value: t.v });
       case 'str': this.advance(); return this.node('Str', t, { value: t.v, ...(t.lang ? { lang: t.lang } : {}) });
       case 'tmpl': this.advance(); return this.parseTemplate(t);
+      case 'languageEmbed': {
+        this.advance();
+        const plugin = this.languageRegistry?.get(t.v.tag);
+        return this.node('LanguageEmbed', t, { ...t.v, pluginId: plugin?.id, resultType: plugin?.resultType, sourceLine: t.v.sourceLine + this.lineOffset });
+      }
       case 'foreign': this.advance(); return this.node('ForeignExpr', t, { lang: t.v.lang, jsx: t.v.jsx, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
       case 'id': {
         // arrow lambda: x => ...
@@ -1292,7 +1299,8 @@ export class Parser {
       }
       let expr;
       try {
-        const sub = new Parser(src, this.file);
+        const { line } = this.lx.loc(p.pos ?? t.s);
+        const sub = new Parser(src, this.file, { languageRegistry: this.languageRegistry, lineOffset: this.lineOffset + line - 1 });
         sub.parenStack = [true];
         expr = sub.parseExpr();
         if (sub.tok.t !== 'eof') throw new Error('trailing tokens');

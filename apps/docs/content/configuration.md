@@ -2,6 +2,25 @@
 
 Krasl works without any configuration. When you want to control how the foreign languages are compiled, bundled and loaded, write one config file. The CLI, the Node API and every bundler plugin read it the same way.
 
+## Embedded language plugins
+
+Install the package for the format you want, then register its descriptor in a JS config or pass it to a bundler adapter. The formats are compiled when Krasl compiles the containing module.
+
+```js
+// krasl.config.js
+import json from '@krasl/lang-json'
+
+export default { languagePlugins: [json] }
+```
+
+Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`.
+
+With the compiler API, import `createLanguageRegistry` from `@krasl/krasl/language` and pass the registry as the `languageRegistry` option to `compile` or `compileAsync`. The synchronous Node module hook needs descriptors with synchronous transforms. The off-thread Node hook can reload descriptors from a JS config file. In the browser compiler, pass the registry to the compiler or call `configure({ languagePlugins: [json] })` before running source.
+
+A third-party descriptor declares a unique lowercase `id`, the current `apiVersion`, and either a `transform` or a `load` function that supplies a transform. A transform receives the embedded source, source location, compiler host, and target. It can return a value, generated JavaScript with imports, or a diagnostic with an offset into the embedded source. File dependencies returned by a transform are handed to the bundler for watch mode.
+
+An async entry point calls a descriptor's `load` function only when the source uses that language. For example, a descriptor can defer importing the MDX compiler with `load: async () => (await import('@krasl/lang-mdx')).default.transform`.
+
 ## Where the config lives
 
 Krasl searches the **working directory and then its parent directories, up to the project root** (bundler plugins start at the bundler's project root). The project root is the first directory that has a `package.json` or a `.git` entry. It is still searched, but nothing above it is, so a config file further up the disk never applies to your project. In each directory the first match wins:

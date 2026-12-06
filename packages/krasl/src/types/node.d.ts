@@ -11,6 +11,6 @@ export interface NodeHost extends InferHost {
 /** The file a relative Krasl `use` spec points to, if it exists. */
 export declare function resolveKraslImport(from: string | null, spec: string): string | null;
 /** A host that follows Krasl imports through the file system. */
-export declare function createNodeHost(): NodeHost;
+export declare function createNodeHost(options?: { languageRegistry?: import('../language.js').LanguageRegistry }): NodeHost;
 /** Type-check a Krasl file (and what it imports) on disk. `source` overrides the file's text. */
-export declare function checkFile(file: string, options?: { mode?: CheckMode; host?: NodeHost; source?: string }): TypeDiagnostic[];
+export declare function checkFile(file: string, options?: { mode?: CheckMode; host?: NodeHost; source?: string; languageRegistry?: import('../language.js').LanguageRegistry }): TypeDiagnostic[];

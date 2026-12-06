@@ -149,6 +149,16 @@ test('language-tagged multi-line strings', () => {
   has("'''whatever\n  text\n'''", '  text', 'string.quoted.triple');
 });
 
+test('language plugin embeds have raw bodies and a matching closing delimiter', () => {
+  const json = "let value = json'''\n  {\"name\": \"Ada\"}\n'''\nlet x = 1";
+  has(json, 'json', 'keyword.other.language.krasl');
+  has(json, 'Ada', 'meta.embedded.block.json');
+  lacks(json, 'let', 'embedded', 1);
+  const md = 'let doc = md"""\n# Heading\n\'\'\'\n# Other\n"""';
+  has(md, 'Other', 'meta.embedded.block.markdown');
+  has("let value = third_party'''\nraw\n'''", 'raw', 'meta.embedded.block.krasl-plugin');
+});
+
 test('declarations, builtins and keywords', () => {
   has('fn add(a, b) => a + b', 'add', 'entity.name.function.krasl');
   has('class Dog extends Animal { }', 'Animal', 'entity.other.inherited-class.krasl');

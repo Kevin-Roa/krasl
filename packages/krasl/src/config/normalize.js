@@ -4,6 +4,8 @@
 // The user-facing shape (see src/config.d.ts) names languages freely (`python` or `py`,
 // `typescript` or `ts`, ...). Everything internal uses the compiler's language codes.
 
+import { registryFor } from '../language.js';
+
 /** user-facing language name -> internal language code */
 export const LANGUAGE_KEYS = {
   python: 'py', py: 'py',
@@ -172,6 +174,7 @@ export function compileOptions(cfg) {
   if (disabled.length) o.disabledLangs = disabled;
   const t = tsTransformSetting(n);
   if (t !== 'sucrase') o.tsTransform = t;
+  if (n.languagePlugins !== undefined) o.languageRegistry = registryFor(n.languagePlugins);
   return o;
 }
 

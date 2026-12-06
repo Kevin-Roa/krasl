@@ -207,6 +207,7 @@ export interface Token {
 }
 
 export interface Analysis {
+  languageRegistry?: import('../language.js').LanguageRegistry;
   /** source with CRLF normalised to LF (offsets refer to this; lines/columns match the document) */
   src: string;
   lineStarts: number[];
@@ -240,7 +241,7 @@ export interface CallContext {
 }
 
 /** Analyse a Krasl document: tokens, scopes, declarations, references. Never throws. */
-export declare function analyze(text: string): Analysis;
+export declare function analyze(text: string, options?: { languageRegistry?: import('../language.js').LanguageRegistry }): Analysis;
 export declare function tokenize(src: string, base?: number): Token[];
 /** The alias `use` gives a module when no `as` is written. */
 export declare function defaultAlias(lang: string, spec: string): string;
@@ -466,6 +467,7 @@ export interface TypeDiagnostic {
 }
 
 export interface CheckOptions {
+  languageRegistry?: import('../language.js').LanguageRegistry;
   /** file name for the diagnostics. Default: `'<krasl>'`. */
   file?: string;
   /** `basic` (default) reports what is certainly wrong; `strict` also undeclared names, possibly-nil values and more. */

@@ -5,7 +5,7 @@ export * from './config-types.js';
 export { defineConfig, normalizeConfig, mergeConfig, NormalizedConfig } from './config.js';
 
 export type { CompileOptions, CompileResult } from './compiler/index.js';
-export { compile, parse, KraslSyntaxError } from './compiler/index.js';
+export { compile, compileAsync, parse, KraslSyntaxError } from './compiler/index.js';
 
 /** Enable importing .krasl files from JavaScript / TypeScript in this process (Node module hooks). Idempotent. */
 export declare function register(): void;

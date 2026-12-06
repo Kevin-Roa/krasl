@@ -612,6 +612,7 @@ class Builder {
         break;
       case 'foreign': this.foreign(t, this.atStmtStart(this.i)); this.i++; return;
       case 'tmpl': this.template(t); this.strings.push([t.s, t.e]); this.i++; return;
+      case 'languageEmbed':
       case 'str': this.strings.push([t.s, t.e]); this.i++; return;
     }
     this.i++;
@@ -1453,7 +1454,8 @@ export function resolveType(a, name, off) {
   return resolveFrom(a.root, name, off, true) ?? undefined;
 }
 
-export function analyze(text) {
+/** @param {string} text @param {{ languageRegistry?: import('../language.js').LanguageRegistry }} [options] */
+export function analyze(text, { languageRegistry } = {}) {
   const src = text.replace(/\r\n/g, '\n');
   const b = new Builder(src);
   b.run();
@@ -1471,7 +1473,7 @@ export function analyze(text) {
     list.push(r);
   }
   return {
-    src, lineStarts, tokens: b.tokens, root: b.root, symbols: b.symbols, regions: b.regions, strings: b.strings, interps: b.interps,
+    src, languageRegistry, lineStarts, tokens: b.tokens, root: b.root, symbols: b.symbols, regions: b.regions, strings: b.strings, interps: b.interps,
     refs: b.refs, members: b.members, calls: b.calls, refsBySym, comments: b.commentList, annotations: b.annotations,
   };
 }

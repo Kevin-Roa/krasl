@@ -4,6 +4,7 @@ import { parse } from './parser.js';
 import { CodeGen, MARK } from './codegen.js';
 import { KraslSyntaxError } from './lexer.js';
 import { compileOptions, LANGUAGE_NAMES } from '../config/normalize.js';
+import { embedError } from './language-embed.js';
 
 export { parse } from './parser.js';
 export { KraslSyntaxError } from './lexer.js';
@@ -29,10 +30,10 @@ const CONFIG_NAME = { py: 'python', r: 'r', lua: 'lua', js: 'javascript', ts: 't
  * Walk a parsed program and collect the languages it uses. Throws a KraslSyntaxError (pointing at
  * the first offending line) when it uses a disabled language, or ts/tsx/jsx code without a TS transform.
  * @param {any} ast
- * @param {{ file?: string, src?: string, disabledLangs?: string[], tsTransform?: boolean }} [options]
+ * @param {{ file?: string, src?: string, disabledLangs?: string[], tsTransform?: boolean, onEmbed?: ((node: any) => void) | null }} [options]
  * @returns {string[]} language codes used by the program (py, r, lua, js, ts)
  */
-export function checkLanguages(ast, { file = '<krasl>', src = '', disabledLangs = [], tsTransform = true } = {}) {
+export function checkLanguages(ast, { file = '<krasl>', src = '', disabledLangs = [], tsTransform = true, onEmbed = null } = {}) {
   const used = new Set();
   const disabled = new Set(disabledLangs);
   const seen = new Set();
@@ -40,6 +41,7 @@ export function checkLanguages(ast, { file = '<krasl>', src = '', disabledLangs 
     if (!n || typeof n !== 'object' || seen.has(n)) return;
     seen.add(n);
     if (Array.isArray(n)) { for (const x of n) visit(x, line); return; }
+    if (n.type === 'LanguageEmbed') { onEmbed?.(n); return; }
     // `use ts "./types.ts" { type A }` imports nothing at runtime
     if (n.type === 'Use' && !n.alias && n.names?.length && n.names.every((/** @type {any} */ x) => x.typeOnly)) return;
     const ln = n.line0 || n.line || line;
@@ -69,12 +71,63 @@ export function checkLanguages(ast, { file = '<krasl>', src = '', disabledLangs 
  * @returns {import('./index.js').CompileResult}
  */
 export function compile(src, opts = {}) {
+  const input = compileInput(src, opts);
+  if (input.plugins) {
+    for (const [plugin, node] of input.plugins) {
+      if (!opts.languageRegistry?.prepared(plugin)) {
+        throw embedError(node, input.file, src, 'transform is not loaded. Use compileAsync() or register a synchronous transform');
+      }
+    }
+  }
+  return generate(src, opts, input);
+}
+
+/** @param {string} src @param {import('./index.js').CompileOptions} [opts] */
+export async function compileAsync(src, opts = {}) {
+  const input = compileInput(src, opts);
+  if (input.plugins) await prepareTransforms(src, opts.languageRegistry, input.file, input.plugins);
+  return generate(src, opts, input);
+}
+
+export async function prepareCompilation(src, opts) {
+  const input = compileInput(src, opts);
+  if (input.plugins) await prepareTransforms(src, opts.languageRegistry, input.file, input.plugins);
+  return input;
+}
+
+async function prepareTransforms(src, registry, file, plugins) {
+  await Promise.all([...plugins].map(async ([plugin, node]) => {
+    try { await registry.prepare(plugin); }
+    catch (error) {
+      throw embedError(node, file, src, error instanceof Error ? error.message : String(error));
+    }
+  }));
+}
+
+function compileInput(src, opts) {
   const file = opts.file || '<krasl>';
   const fromConfig = opts.languages ? compileOptions({ languages: opts.languages }) : {};
-  const tsTransform = opts.tsTransform !== undefined ? opts.tsTransform : fromConfig.tsTransform !== undefined ? fromConfig.tsTransform : null;
+  const tsTransform = opts.tsTransform !== undefined ? opts.tsTransform : fromConfig.tsTransform ?? null;
   const disabledLangs = [...new Set([...(opts.disabledLangs || []), ...(fromConfig.disabledLangs || [])])];
-  const ast = opts.ast || parse(src, file);
-  const langs = checkLanguages(ast, { file, src, disabledLangs, tsTransform: !!tsTransform });
+  const ast = opts.ast || parse(src, file, opts);
+  let plugins;
+  const langs = checkLanguages(ast, {
+    file, src, disabledLangs, tsTransform: !!tsTransform,
+    onEmbed(node) {
+      const plugin = opts.languageRegistry?.get(node.tag);
+      if (!plugin) {
+        const error = new KraslSyntaxError(`${node.tag}: no language plugin is registered for this tag`, file, node.sourceLine - 1, node.col, src);
+        error.code = 'KRASL_UNREGISTERED_LANGUAGE_PLUGIN';
+        throw error;
+      }
+      plugins ??= new Map();
+      if (!plugins.has(plugin)) plugins.set(plugin, node);
+    },
+  });
+  return { file, tsTransform, ast, plugins, langs };
+}
+
+function generate(src, opts, { file, tsTransform, ast, plugins, langs }) {
   const gen = new CodeGen({ ...opts, file, src, tsTransform: tsTransform || null });
   const { header, body } = gen.generate(ast);
   const outLines = [...header];
@@ -99,5 +152,5 @@ export function compile(src, opts = {}) {
     const b64 = typeof Buffer !== 'undefined' ? Buffer.from(JSON.stringify(map)).toString('base64') : btoa(unescape(encodeURIComponent(JSON.stringify(map))));
     code += `//# sourceMappingURL=data:application/json;base64,${b64}\n`;
   }
-  return { code, map, blocks: gen.blocks, lineMap, langs };
+  return { code, map, blocks: gen.blocks, lineMap, langs, plugins: plugins ? [...plugins.keys()].map((plugin) => plugin.id) : [], dependencies: gen.dependencies ? [...gen.dependencies] : [] };
 }

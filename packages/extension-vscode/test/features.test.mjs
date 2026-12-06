@@ -260,6 +260,15 @@ test('formatting: indentation from nesting, strings and foreign code untouched, 
   }
 });
 
+test('formatting preserves the contents and delimiters of language plugin embeds', async () => {
+  const text = "fn f() {\nlet doc = md'''\n    indented code block  \n\n# Heading\n  '''\nreturn doc\n}\n";
+  const doc = s.open('fmt-embed.krasl', text);
+  await doc.wait;
+  const edits = await s.req('textDocument/formatting', { textDocument: { uri: doc.uri }, options: { tabSize: 2, insertSpaces: true } });
+  const out = applyEdits(text, edits);
+  assert.equal(out, text.replace('let doc', '  let doc').replace('return doc', '  return doc'));
+});
+
 test('document links, code lens, call hierarchy, workspace symbols', async () => {
   const links = await s.req('textDocument/documentLink', { textDocument: { uri: app.uri } });
   assert.equal(links.length, 2);

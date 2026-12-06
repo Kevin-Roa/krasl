@@ -65,7 +65,12 @@ fn want(names: list[str]) -> nil {
 }
 
 let TAGGED: RegExp = RegExp(`("""|''')([A-Za-z][\w+#.-]*)[ \t]*$`, "gm")
-fn tags_in(code: str) -> list[str] => [...code.matchAll(TAGGED)].map(m => ALIASES[m[2].lower()] ?? m[2].lower())
+let EMBED: RegExp = RegExp(`\b([a-z][a-z0-9_]*)(?:"""|''')[ \t]*$`, "gm")
+fn tags_in(code: str) -> list[str] {
+  let tags = [...code.matchAll(TAGGED)].map(m => m[2].lower())
+  let embeds = [...code.matchAll(EMBED)].map(m => m[1])
+  [...tags, ...embeds].map(name => ALIASES[name] ?? name)
+}
 
 # Vite needs literal import() calls to split every grammar into its own chunk
 let LOADERS: dict[str, Loader] = js`({
@@ -89,7 +94,7 @@ let LOADERS: dict[str, Loader] = js`({
 # code-fence names and string tags -> Shiki language names
 let ALIASES: dict[str, str] = {kr: "krasl", py: "python", sh: "shellscript", bash: "shellscript", shell: "shellscript",
   zsh: "shellscript", console: "shellscript", js: "javascript", mjs: "javascript", ts: "typescript",
-  yml: "yaml", md: "markdown", svg: "xml", gql: "graphql", ps1: "powershell", pwsh: "powershell",
+  yml: "yaml", md: "markdown", mdx: "markdown", svg: "xml", gql: "graphql", ps1: "powershell", pwsh: "powershell",
   regex: "regexp", dockerfile: "docker", "c++": "cpp", rs: "rust", cs: "csharp", "c#": "csharp"}
 
 fn esc(s: str) -> str => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")

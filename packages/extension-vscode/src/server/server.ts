@@ -341,7 +341,8 @@ function compileDiagnostics(text: string, file: string, a: Analysis): Diagnostic
     compile(text, { file });
     return [];
   } catch (err) {
-    const e = err as Error & { line?: number; col?: number };
+    const e = err as Error & { code?: string; line?: number; col?: number };
+    if (e.code === 'KRASL_UNREGISTERED_LANGUAGE_PLUGIN') return [];
     const first = String(e.message ?? e).split('\n')[0];
     const message = first.replace(/^.*?:\d+:\d+:\s*/, '');
     if (typeof e.line === 'number' && e.line > 0) {

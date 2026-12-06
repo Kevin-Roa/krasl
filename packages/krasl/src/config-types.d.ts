@@ -1,6 +1,6 @@
 // Krasl configuration types: krasl.config.{js,mjs,cjs,json}, package.json "krasl", the Node API's
 // configure(), the browser runtime's configure() and the options of every @krasl/plugin-* package.
-// (Inlined into each plugin's dist/index.d.ts at build time, so keep this file free of imports.)
+// (Inlined into each bundler plugin's dist/index.d.ts at build time.)
 
 /** How a bundled browser app loads a language backend. */
 export type LanguageLoading = 'lazy' | 'eager';
@@ -106,6 +106,8 @@ export interface LanguagesConfig {
 }
 
 export interface KraslConfig {
+  /** Embedded language plugins, registered explicitly by trusted JS config or a host. */
+  languagePlugins?: readonly import('./language.js').LanguagePlugin[];
   /** Per-language settings: enable/disable, engine locations, packages, loading strategy. */
   languages?: LanguagesConfig;
   /**

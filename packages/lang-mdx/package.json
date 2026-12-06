@@ -1,0 +1,30 @@
+{
+  "name": "@krasl/lang-mdx",
+  "version": "0.1.0",
+  "description": "Compile embedded MDX into components",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "browser": "./src/browser.js",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@mdx-js/mdx": "^3.1.1",
+    "@jridgewell/trace-mapping": "^0.3.31",
+    "acorn": "^8.19.0",
+    "source-map": "^0.7.6"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

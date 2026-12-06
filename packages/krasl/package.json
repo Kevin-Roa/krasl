@@ -26,6 +26,10 @@
       "types": "./src/config.d.ts",
       "default": "./src/config.js"
     },
+    "./language": {
+      "types": "./src/language.d.ts",
+      "default": "./src/language.js"
+    },
     "./compiler": {
       "types": "./src/compiler/index.d.ts",
       "default": "./src/compiler/index.js"
@@ -78,7 +82,7 @@
     "serve": "node scripts/serve.js",
     "globals": "node scripts/build-js-globals.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/lazy.test.js test/marshal.test.js test/types.test.js"
+    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/language-plugins.test.js test/lazy.test.js test/marshal.test.js test/types.test.js"
   },
   "keywords": [
     "krasl",
@@ -99,7 +103,8 @@
   },
   "license": "MIT",
   "dependencies": {
-    "sucrase": "^3.35.1",
+    "@krasl/lang-jsx": "^0.1.0",
+    "@krasl/lang-tsx": "^0.1.0",
     "wasmoon": "^1.16.0"
   },
   "devDependencies": {

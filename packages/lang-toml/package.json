@@ -1,0 +1,26 @@
+{
+  "name": "@krasl/lang-toml",
+  "version": "0.1.0",
+  "description": "Compile embedded TOML into Krasl values",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "smol-toml": "^1.9.1"
+  },
+  "peerDependencies": {
+    "@krasl/krasl": "^0.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
