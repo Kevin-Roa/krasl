@@ -1,5 +1,12 @@
 # @krasl/plugin-rolldown
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [[`8317ca7`](https://github.com/Kevin-Roa/krasl/commit/8317ca79ea77024438a6b08c815342edfd94bce8)]:
+  - @krasl/krasl@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
