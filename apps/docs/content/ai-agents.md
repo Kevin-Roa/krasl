@@ -1,6 +1,6 @@
 # AI agents (MCP)
 
-`@krasl/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that helps AI agents write Krasl well. It lets them check and compile code, run it, search these docs and read the example programs.
+[`@krasl/mcp`](https://www.npmjs.com/package/@krasl/mcp) is a [Model Context Protocol](https://modelcontextprotocol.io) server that helps AI agents write Krasl well. It lets them check and type-check code, compile it, run it, search these docs and read the example programs.
 
 ## Setup
 

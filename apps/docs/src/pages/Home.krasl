@@ -1,7 +1,9 @@
 # The landing page
 use js "react" {useState, useEffect}
 use "../components/CodeBlock" {CodeBlock, LangPill}
-use "../components/Icons" {Layers, Zap, Link, Globe, Box, Code, Play}
+use "../components/Icons" {Layers, Link, Globe, Box, Code, Play, GitHub, Npm, Puzzle, Bot}
+use "../lib/examples" {EXAMPLES}
+use "../lib/links" {REPO, NPM, NPM_ORG, MCP_NPM, MARKETPLACE, ISSUES, RELEASES, CHANGELOG, LICENSE, VERSION}
 use ts "../types.ts" { type Component, type Lang, type Rung }
 
 let HERO_CODE: str = '''
@@ -88,11 +90,56 @@ print("{n} characters, {js`new Date().getFullYear()`}")
 let FEATURES: list[[Component, str, str]] = [
   [Layers, "Real runtimes", "CPython, GNU R, Lua 5.4 and V8, so NumPy, pandas, the tidyverse, npm and pure-Lua rocks all behave exactly as usual."],
   [Link, "Shared names", "Blocks read the Krasl variables they mention and hand back what they define. Functions cross every boundary, in both directions."],
-  [Zap, "Fast exchange", "Lua and JS run in-process, Python over a synchronous pipe. Big objects stay where they are as references; number arrays move as packed binary."],
-  [Code, "A language of its own", "Pipes, pattern matching, comprehensions, ranges, classes, format strings, defer, generators and async, with a syntax that stays out of the way."],
+  [Code, "A language of its own", "Pipes, pattern matching, comprehensions, ranges, classes, format strings, defer, generators and async, with optional TypeScript-style types."],
   [Globe, "Runs in the browser", "Pyodide, webR and wasmoon take over in web pages, and npm packages come from esm.sh. The playground on this site is live."],
-  [Box, "Works with your bundler", "Plugins for Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm, JSX included. Pages only download the languages they use."],
 ]
+
+let STEPS: list[[str, str, str]] = [
+  ["Install", "sh", "npm install -g @krasl/krasl"],
+  ["Write hello.krasl", "krasl", '''
+let name = "world"
+print("hello, {name}!")
+
+py> import platform
+print("Python", py`platform.python_version()`, "says hi too")
+
+fn shout(s) lua { return s:upper() .. "!" }
+print(shout("lua works"))
+'''],
+  ["Run it", "sh", '''
+$ krasl hello.krasl
+hello, world!
+Python 3.14.5 says hi too
+LUA WORKS!
+'''],
+]
+
+let TYPED_CODE: str = '''
+type Shape = {kind: "circle", r: num} | {kind: "square", side: num}
+
+interface Named {
+  name: str
+  nick?: str
+}
+
+fn area(s: Shape) -> num {
+  if s.kind == "circle" { pi * s.r ** 2 } else { s.side ** 2 }   # `s` is narrowed in each branch
+}
+
+fn first[T](xs: list[T]) -> T? => xs[0]
+
+let n = first([3, 1, 2])          # inferred: int?
+let who: Named = {name: "Ada"}
+who.nope                          # error: unknown-member
+'''
+
+let TYPED_POINTS: list[[str, str]] = [
+  ["Optional and gradual", "Add annotations where they help. Unannotated code is inferred, and anything from Python, R, Lua or JavaScript is any, so the checker never guesses."],
+  ["Familiar", "type aliases, interfaces, generics, unions, literal types, keyof, conditional and mapped types, and narrowing, modelled on TypeScript."],
+  ["Free at run time", "The compiler erases every type. Checking happens in krasl check, the VS Code extension as you type, and the MCP server."],
+]
+
+let SHOWCASE: list[str] = ["mandelbrot_race", "polyglot_plots", "polyglot_lisp"]
 
 let PERF: list[[str, Lang, num, str]] = [
   ["JavaScript / TypeScript", "js", 0, "inlined, no boundary"],
@@ -154,17 +201,28 @@ fn Install() -> Element {
   jsx { <div className="install"><span>$ npm install -g @krasl/krasl</span><button onClick={copy}>{copied ? "Copied" : "Copy"}</button></div> }
 }
 
+# The ladder steps to the next level on its own every CYCLE_MS. The active rung's progress bar is the
+# timer: when its CSS animation ends, the next rung takes over. Hovering or focusing the section pauses
+# the animation (and so the cycle); clicking a rung restarts the bar there. With reduced motion the bar
+# has no animation, so nothing advances by itself.
+let CYCLE_MS: int = 7000
+
 fn Ladder() -> Element {
-  let [sel, setSel] = useState(2)
+  let [sel, setSel] = useState(0)
+  let [paused, setPaused] = useState(false)
+  let next = () => setSel(k => (k + 1) % len(LADDER))
   let rungs = LADDER.map((r, i) => jsx`
     <button key={i} className={"rung" + (i === sel ? " active" : "")} onClick={() => setSel(i)} aria-pressed={i === sel}>
       <b>{r.name}</b><code>{r.short}</code><span>{r.blurb}</span>
+      {i === sel ? <i key={sel} className="rung-progress" onAnimationEnd={next}
+        style={{ animationDuration: CYCLE_MS + "ms", animationPlayState: paused ? "paused" : "running" }} /> : null}
     </button>`)
   jsx {
-    <>
+    <div onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <div className="ladder">{rungs}</div>
       <div className="ladder-detail"><CodeBlock code={LADDER[sel].code} /></div>
-    </>
+    </div>
   }
 }
 
@@ -196,6 +254,47 @@ fn Bundlers() -> Element {
   }
 }
 
+# what you install, each with where to get it and where it is documented
+let TOOLS: list[[Component, str, str, str, str, str]] = [
+  [Npm, "@krasl/krasl", "The compiler, the krasl command, the REPL and every runtime bridge.", NPM, "npm", "getting-started"],
+  [Puzzle, "VS Code extension", "Highlighting for all seven languages, live type checking, completion, hover, go to definition.", MARKETPLACE, "Marketplace", "editor"],
+  [Bot, "@krasl/mcp", "An MCP server so Claude Code, Cursor and other agents can check, type-check, run and look up Krasl.", MCP_NPM, "npm", "ai-agents"],
+  [Box, "Bundler plugins", "Vite, Rsbuild, Rspack, Webpack, Rollup, Rolldown, esbuild and Farm. Pages download only the languages they use.", NPM_ORG, "npm", "bundlers"],
+]
+
+fn Steps() -> Element {
+  let steps = STEPS.map(([title, lang, code], i) => jsx`
+    <div className="step" key={title}>
+      <h3><span className="step-n">{i + 1}</span>{title}</h3>
+      <CodeBlock code={code} lang={lang} />
+    </div>`)
+  jsx { <div className="steps">{steps}</div> }
+}
+
+fn Showcase() -> Element {
+  let cards = SHOWCASE.map(name => EXAMPLES.find(e => e.name == name)).filter(e => e != nil).map((e) => jsx`
+    <a key={e.name} className="card" href={"#/examples/" + e.name}>
+      <h3>{e.file}</h3>
+      <p>{e.summary}</p>
+      <div className="langs">{e.langs.map((l) => <LangPill key={l} lang={l} />)}</div>
+    </a>`)
+  jsx { <div className="cards showcase">{cards}</div> }
+}
+
+fn Tools() -> Element {
+  let cards = TOOLS.map(([Icon, name, text, href, where, doc]) => jsx`
+    <div className="tool" key={name}>
+      <div className="ico"><Icon /></div>
+      <h3>{name}</h3>
+      <p>{text}</p>
+      <div className="tool-links">
+        <a href={href} target="_blank" rel="noreferrer">{where} ↗</a>
+        <a href={"#/docs/" + doc}>Docs →</a>
+      </div>
+    </div>`)
+  jsx { <div className="tools">{cards}</div> }
+}
+
 export fn Home() -> Element {
   let features = FEATURES.map(([Icon, title, text]) => jsx`
     <div className="feature" key={title}><div className="ico"><Icon /></div><h3>{title}</h3><p>{text}</p></div>`)
@@ -204,9 +303,6 @@ export fn Home() -> Element {
     <div className="home">
       <section className="hero">
         <div>
-          <div className="lang-pills">
-            {["krasl", "py", "r", "lua", "js", "ts", "jsx"].map((l) => <LangPill key={l} lang={l} />)}
-          </div>
           <h1>Write Krasl.<br />Borrow <Swap />.</h1>
           <p className="lead">
             Krasl is a scripting language that lets JavaScript, TypeScript, Python, R and Lua live in the same file,
@@ -223,7 +319,7 @@ export fn Home() -> Element {
 
       <section className="section">
         <h2>Embed at any size</h2>
-        <p className="sub">Pick the granularity that fits: a package, one function, a block, a line, or a single expression. Click a level to see it.</p>
+        <p className="sub">Pick the granularity that fits: a package, one function, a block, a line, or a single expression. Click a level to see it, or let it walk through them.</p>
         <Ladder />
       </section>
 
@@ -234,8 +330,31 @@ export fn Home() -> Element {
       </section>
 
       <section className="section">
+        <h2>Types when you want them</h2>
+        <p className="sub">A gradual type system that costs nothing at run time and never changes what a program does.</p>
+        <div className="typed">
+          <ul className="typed-points">{TYPED_POINTS.map(([title, text]) => <li key={title}><b>{title}</b>{text}</li>)}</ul>
+          <CodeBlock code={TYPED_CODE} runnable={false} />
+        </div>
+        <p className="more"><a href="#/docs/types">Read about the type system →</a></p>
+      </section>
+
+      <section className="section">
+        <h2>Running in a minute</h2>
+        <p className="sub">Node.js 20 or newer is all you need. Python and R are optional and only used by programs that embed them.</p>
+        <Steps />
+      </section>
+
+      <section className="section">
+        <h2>See what it can do</h2>
+        <p className="sub">Real programs from the examples gallery. Each one shows the output it printed when this site was built.</p>
+        <Showcase />
+        <p className="more"><a href="#/examples">All {len(EXAMPLES)} examples →</a></p>
+      </section>
+
+      <section className="section">
         <h2>Measured, not guessed</h2>
-        <p className="sub">Round-trip cost of one call from Krasl into each language on a laptop. Plain data is copied once; data frames, models and modules stay put as references.</p>
+        <p className="sub">Round-trip cost of one call from Krasl into each language. Plain data is copied once; data frames, models and modules stay put as references.</p>
         <Perf />
       </section>
 
@@ -245,7 +364,32 @@ export fn Home() -> Element {
         <Bundlers />
       </section>
 
-      <footer className="footer">Krasl · MIT licensed · Built with Krasl, React and Vite</footer>
+      <section className="section">
+        <h2>The toolbox</h2>
+        <p className="sub">Everything ships from npm and the VS Code Marketplace, versioned together from one repository.</p>
+        <Tools />
+      </section>
+
+      <section className="cta-band">
+        <h2>Try it without installing anything</h2>
+        <p>The playground runs Python, R and Lua right in your browser.</p>
+        <div className="ctas">
+          <a className="btn primary" href="#/playground"><Play /> Open the playground</a>
+          <a className="btn" href={REPO} target="_blank" rel="noreferrer"><GitHub /> Star on GitHub</a>
+        </div>
+      </section>
+
+      <footer className="footer">
+        <nav className="footer-links" aria-label="Project">
+          <a href={REPO} target="_blank" rel="noreferrer">GitHub</a>
+          <a href={NPM_ORG} target="_blank" rel="noreferrer">npm</a>
+          <a href={MARKETPLACE} target="_blank" rel="noreferrer">VS Code extension</a>
+          <a href={CHANGELOG} target="_blank" rel="noreferrer">Changelog</a>
+          <a href={RELEASES} target="_blank" rel="noreferrer">Releases</a>
+          <a href={ISSUES} target="_blank" rel="noreferrer">Report an issue</a>
+        </nav>
+        <div>Krasl v{VERSION} · <a href={LICENSE} target="_blank" rel="noreferrer">MIT licensed</a> · Built with Krasl, React and Vite</div>
+      </footer>
     </div>
   }
 }
