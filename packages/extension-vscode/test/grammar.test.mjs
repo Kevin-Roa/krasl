@@ -21,19 +21,24 @@ const hl = await createHighlighter({
   langs: [...EMBEDDED, { ...grammar, name: 'krasl', embeddedLangs: EMBEDDED }],
 });
 
+// Scope and end-state assertions need complete tokens. A busy CI worker can
+// hit Shiki's per-line deadline in only one of its two tokenization passes.
+const tokenizeOptions = { lang: 'krasl', theme: 'dark-plus', tokenizeTimeLimit: 0 };
+
 /** Tokenize and return [{text, scopes}] for every token. */
 function tokens(code) {
   const out = [];
-  for (const line of hl.codeToTokensBase(code, { lang: 'krasl', theme: 'dark-plus', includeExplanation: true })) {
+  for (const line of hl.codeToTokensBase(code, { ...tokenizeOptions, includeExplanation: 'scopeName' })) {
     for (const t of line) for (const e of t.explanation) out.push({ text: e.content, scopes: e.scopes.map((s) => s.scopeName) });
   }
   return out;
 }
 /** Scopes of the first token whose text is exactly `text` (after the `after`-th occurrence). */
 function scopesOf(code, text, nth = 0) {
-  const hits = tokens(code).filter((t) => t.text === text);
+  const all = tokens(code);
+  const hits = all.filter((t) => t.text === text);
   assert.ok(hits[nth], `token ${JSON.stringify(text)} #${nth} not found in ${JSON.stringify(code)}\n` +
-    tokens(code).map((t) => `${JSON.stringify(t.text)}  ${t.scopes.join(' ')}`).join('\n'));
+    all.map((t) => `${JSON.stringify(t.text)}  ${t.scopes.join(' ')}`).join('\n'));
   return hits[nth].scopes.join(' ');
 }
 const has = (code, text, scope, nth = 0) => assert.match(scopesOf(code, text, nth), new RegExp(scope.replace(/\./g, '\\.')), `${JSON.stringify(text)} in ${JSON.stringify(code)} should have ${scope}`);
@@ -202,7 +207,7 @@ test(`real programs end at the top level (${files.length} files)`, () => {
   const bad = [];
   for (const f of files) {
     const code = fs.readFileSync(f, 'utf8');
-    const state = hl.getLastGrammarState(code, { lang: 'krasl', theme: 'dark-plus' });
+    const state = hl.getLastGrammarState(code, tokenizeOptions);
     const scopes = state.getScopes('dark-plus') ?? state.getScopes();
     if (scopes && scopes.length > 1) bad.push(`${path.relative(repoRoot, f)}: ${scopes.join(' ')}`);
   }
