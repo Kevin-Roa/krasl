@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import css from '@krasl/lang-css';
 import html from '@krasl/lang-html';
@@ -116,9 +116,13 @@ test('SCSS resolves imports from the containing file and reports rebuild depende
   const colors = join(dir, '_colors.scss');
   writeFileSync(colors, '$tone: red;');
   const src = `export let value = ${embed('scss', '@use "colors"; p { color: colors.$tone; }')}`;
-  const { code, dependencies } = compile(src, { languageRegistry, runtimeUrl, file: join(dir, 'app.krasl'), target: 'browser' });
-  assert.deepEqual(dependencies, [colors]);
-  assert.match((await moduleFor(code)).value, /color: red/);
+  const file = join(dir, 'app.krasl');
+  const encoded = pathToFileURL(file).href.replace(/app\.krasl$/, '%61pp.krasl');
+  for (const sourceFile of [file, encoded]) {
+    const { code, dependencies } = compile(src, { languageRegistry, runtimeUrl, file: sourceFile, target: 'browser' });
+    assert.deepEqual(dependencies, [realpathSync.native(colors)]);
+    assert.match((await moduleFor(code)).value, /color: red/);
+  }
   await assert.rejects(browserCompile(src, { languageRegistry }), /requires the Node compiler or a bundler/);
 });
 
