@@ -39,6 +39,19 @@ test('closing stdout early while Python output is forwarded', { skip: pythonOk ?
   assert.equal(r.code, 0);
 });
 
+test('a reset on stdout also exits quietly', () => {
+  // Node can report a closed stdout reader as ECONNRESET on a socket-backed pipe.
+  const preload = `process.stdout.write = function () {
+    this.destroy(Object.assign(new Error('write ECONNRESET'), { code: 'ECONNRESET', syscall: 'write' }));
+    return false;
+  };`;
+  const args = ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
+    cli, '--no-config', 'eval', 'print("output")'];
+  const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+});
+
 test('krasl check reports type errors with their position and exits with 1', () => {
   const dir = mkdtempSync(join(tmpdir(), 'krasl-check-'));
   try {
