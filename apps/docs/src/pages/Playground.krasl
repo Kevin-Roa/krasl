@@ -5,7 +5,7 @@ use "../lib/share" {encode, decode}
 use "../lib/playground_examples" {EXAMPLES}
 use "../components/Icons" {Play}
 use js "../lib/playground-compiler.ts" {loadPlaygroundCompiler}
-use ts "../types.ts" { type EditorProps, type Ref, type Route, type RouteProps }
+use ts "../types.ts" { type EditorProps, type Element, type Ref, type Route, type RouteProps }
 
 fn Editor({code, onChange, onRun}: EditorProps) -> Element {
   let colored = useHighlighter()   # plain text until Shiki is ready, then highlighted on every keystroke

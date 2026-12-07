@@ -2,17 +2,20 @@
 import {
   type Analysis, type Sym, type SymKind, positionAt, wordAt, regionAt, BUILTINS, jsGlobal, BUILTIN_TYPE_NAMES,
 } from '@krasl/krasl/types';
+import { qualifierBefore, resolveTypePath, foreignDeclarationKind } from './type-features';
 
 // ------------------------------------------------------------------ semantic tokens
 
-export const TOKEN_TYPES = ['namespace', 'class', 'function', 'method', 'property', 'variable', 'parameter', 'type', 'interface', 'typeParameter'] as const;
+export const TOKEN_TYPES = ['namespace', 'class', 'function', 'method', 'property', 'variable', 'parameter', 'type', 'interface', 'typeParameter', 'enum', 'enumMember'] as const;
 export const TOKEN_MODIFIERS = ['declaration', 'readonly', 'defaultLibrary', 'static', 'async', 'foreign'] as const;
 const T = Object.fromEntries(TOKEN_TYPES.map((t, k) => [t, k])) as Record<(typeof TOKEN_TYPES)[number], number>;
 const M = Object.fromEntries(TOKEN_MODIFIERS.map((m, k) => [m, 1 << k])) as Record<(typeof TOKEN_MODIFIERS)[number], number>;
 
 function typeOfKind(kind: SymKind): number {
   switch (kind) {
-    case 'import': return T.namespace;
+    case 'import': case 'namespace': return T.namespace;
+    case 'enum': return T.enum;
+    case 'enumMember': return T.enumMember;
     case 'class': return T.class;
     case 'function': return T.function;
     case 'method': return T.method;
@@ -27,7 +30,7 @@ function typeOfKind(kind: SymKind): number {
 
 function modsOf(s: Sym): number {
   let m = 0;
-  if (s.kind === 'constant' || s.kind === 'import') m |= M.readonly; // `let` bindings cannot be reassigned
+  if (s.kind === 'constant' || s.kind === 'import' || s.kind === 'enumMember') m |= M.readonly;
   if (s.kind === 'foreign') m |= M.foreign;
   if (s.isStatic) m |= M.static;
   if (s.async) m |= M.async;
@@ -69,6 +72,12 @@ export function semanticTokens(a: Analysis): number[] {
   }
   for (const m of a.members) {
     if (inForeign(m.start)) continue;
+    if (m.type) {
+      const target = resolveTypePath(a, [...qualifierBefore(a, m.start), m.name], m.start);
+      const kind = target && ('entry' in target ? foreignDeclarationKind(target.entry) : target.sym?.kind);
+      entries.push([m.start, m.end - m.start, typeOfKind(kind && kind !== 'value' ? kind : 'type'), 0]);
+      continue;
+    }
     const call = /^\s*\(/.test(a.src.slice(m.end, m.end + 8));
     entries.push([m.start, m.end - m.start, call ? T.method : T.property, 0]);
   }

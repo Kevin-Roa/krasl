@@ -1,6 +1,6 @@
 use "../lib/markdown" {code_html}
 use "../lib/highlight" {useHighlighter}
-use ts "../types.ts" { type CodeBlockProps, type Lang, type LangPillProps }
+use ts "../types.ts" { type CodeBlockProps, type Element, type Lang, type LangPillProps }
 
 # A highlighted code block (the same markup the docs use, including Copy and Try it)
 export fn CodeBlock({code, lang = "krasl", runnable = nil}: CodeBlockProps) -> Element {

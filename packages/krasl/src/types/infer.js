@@ -7,18 +7,21 @@
 // tree, and narrowed by the conditions that guard them (`if x != nil`, `x is str`, early
 // returns, `and` / `or` / `?:`). Anything uncertain is `unknown`, which checks never act on.
 import { Parser } from '../compiler/parser.js';
-import { resolve, resolveType, enclosingClassAt, classMembers, scopeAt } from './analyzer.js';
+import { resolve, resolveType, enclosingClassAt, classMembers, scopeAt, exportedSymbols, namespaceSymbols } from './analyzer.js';
 import { BUILTINS } from './builtins.js';
+import { foreignCall } from './foreign-call.js';
+import { jsxElement, jsxValue } from './jsx-values.js';
 import { jsGlobal, jsMembers, jsType, splitSig, splitTop } from './jsglobals.js';
 import {
   ANY, UNKNOWN, NEVER, INT, FLOAT, NUM, STR, BOOL, NIL, BIGINT, RANGE,
-  list, dictOf, lit, deref, isNumeric, isLoose, widen, union, intersect, nonNil, parts, subst, show, idOf, mentionsTparam,
+  list, dictOf, lit, deref, isNumeric, isLoose, widen, widenFor, union, intersect, nonNil, parts, subst, show, idOf,
 } from './model.js';
 import { assignable, inferArgs, solveArgs, narrowTo, narrowExclude, narrowIs } from './relate.js';
 import { resolveTypeNode, parseTypeText, parseTypeParamsText, parseTypeDecl, makeEnv, checkTypeArgs } from './typeexpr.js';
 
 /** @typedef {import('./index.js').Type} Type */
 /** @typedef {import('./index.js').ParamInfo} ParamInfo */
+/** @typedef {import('./index.js').FunctionType} FunctionType */
 /** @typedef {import('./index.js').MemberInfo} MemberInfo */
 /** @typedef {import('./index.js').Analysis} Analysis */
 /** @typedef {import('./index.js').Sym} Sym */
@@ -26,6 +29,7 @@ import { resolveTypeNode, parseTypeText, parseTypeParamsText, parseTypeDecl, mak
 /** @typedef {import('./index.js').Call} Call */
 /** @typedef {import('./index.js').PathSeg} PathSeg */
 /** @typedef {import('./index.js').InferHost} InferHost */
+/** @typedef {import('./index.js').TypeDeclaration} TypeDeclaration */
 /** @typedef {import('./index.js').JsMember} JsMember */
 /** @typedef {{ type: string, pos: number, [key: string]: any }} Node */
 /** @typedef {Map<string, (t: Type) => Type>} Facts */
@@ -253,7 +257,8 @@ export function setInferHost(h) { host = h; }
 export function getInferHost() { return host; }
 
 /** @type {WeakMap<Analysis, Infer>} */
-const engines = new WeakMap();
+let engines = new WeakMap();
+export function invalidateInference() { engines = new WeakMap(); }
 /** The inference engine of an analysis (one per analysis; results are memoised). @param {Analysis} a */
 export function inferFor(a) {
   let e = engines.get(a);
@@ -384,10 +389,19 @@ export class Infer {
     return resolveTypeNode(node, makeEnv(this, start, report));
   }
 
+  /** @param {Range} range @returns {Type} */
+  typeInRange(range) {
+    const node = parseTypeText(this.a.src.slice(range.start, range.end));
+    return node ? resolveTypeNode(node, makeEnv(this, range.start)) : UNKNOWN;
+  }
+
   /** The declared type of a symbol (its annotation), or null. @param {Sym} sym @returns {Type | null} */
   declaredType(sym) {
     if (!sym.annotation || sym.annotationStart === undefined) return null;
-    return this.annotationType(sym.annotation, sym.annotationStart);
+    const type = this.bindingAnnotation({
+      annotation: sym.annotation, annotationStart: sym.annotationStart, value: sym.init, immutable: sym.kind === 'constant',
+    }, sym.path?.[0]);
+    return type && sym.path ? applyPath(this, type, sym.path) : type;
   }
 
   /** The type of a type parameter declaration. @param {Sym} sym @returns {TParam} */
@@ -414,12 +428,9 @@ export class Infer {
 
   /** How many type parameters the type a symbol names takes (following imports; -1: not a type we know). @param {Sym} sym @returns {number} */
   typeParamCount(sym) {
-    if (sym.kind === 'typeParam') return 0;
-    if (sym.kind === 'class' || sym.kind === 'type' || sym.kind === 'interface') return sym.typeParams?.length ?? 0;
-    if (sym.kind === 'import' && sym.use?.lang === 'krasl') {
-      const t = host.followImport(this.a, sym);
-      return t?.sym ? inferFor(t.analysis).typeParamCount(t.sym) : -1;
-    }
+    const target = this.typeDeclaration(sym);
+    if (target && 'entry' in target) return target.entry.type()?.tparams.length ?? -1;
+    if (target?.sym && ['typeParam', 'enum', 'enumMember', 'class', 'type', 'interface'].includes(target.sym.kind)) return target.sym.typeParams?.length ?? 0;
     return -1;
   }
 
@@ -444,12 +455,21 @@ export class Infer {
         return { k: 'instance', sym, a: this.a, args: filled };
       }
       case 'type': case 'interface': return this.declType(sym, args, report);
+      case 'enum': return { ...union(...sym.children.map((s) => this.typeOfSym(s))), alias: { name: sym.name, declaration: { analysis: this.a, sym } } };
+      case 'enumMember': return this.typeOfSym(sym);
+      case 'namespace':
+        report(`Namespace '${sym.name}' is being used as a type. Did you mean 'typeof ${sym.name}'?`, 'value-as-type');
+        return ANY;
+      case 'foreign': {
+        const entry = this.foreignExport(sym);
+        return entry?.type() ? this.foreignNamedType(entry, args, report) : { k: 'any', name: sym.name };
+      }
       case 'import': {
         const u = sym.use;
         if (!u) return null;
-        if (u.lang !== 'krasl') return u.name === null ? null : { k: 'any', name: sym.name };
-        const target = host.followImport(this.a, sym);
-        if (!target || !target.sym) return u.name === null ? null : { k: 'any', name: sym.name };
+        const target = this.typeDeclaration(sym);
+        if (target && 'entry' in target && u.name !== null) return this.foreignNamedType(target.entry, args, report);
+        if (!target || 'entry' in target || !target.sym) return u.name === null ? null : { k: 'any', name: sym.name };
         return inferFor(target.analysis).namedType(target.sym, args, null, report);
       }
       case 'constant': case 'variable': case 'function': case 'parameter':
@@ -457,6 +477,100 @@ export class Infer {
         return { k: 'any', name: sym.name };
     }
     return null;
+  }
+
+  /** @param {Sym} sym @param {string[]} [path] */
+  typeScriptExport(sym, path = []) {
+    if (!sym.use || sym.use.lang !== 'ts') return null;
+    let entry = this.foreignExport(sym);
+    for (const name of path) entry = entry?.child(name) ?? null;
+    return entry;
+  }
+
+  /** @param {Sym} sym */
+  foreignExport(sym) {
+    if (sym.foreignRegion) return host.foreignDeclarations?.(this.a, sym.foreignRegion)?.child(sym.name) ?? null;
+    const use = sym.use;
+    if (!use || use.lang === 'krasl') return null;
+    const module = host.foreignModule?.(this.a, use.lang, use.spec)
+      ?? (use.lang === 'ts' ? host.typeScriptModule?.(this.a, use.spec) : null);
+    return use.name === null ? module ?? null : module?.child(use.name) ?? null;
+  }
+
+  /** Finds the declaration behind an import or a qualified type name. @param {Sym} sym @param {string[]} [path] @returns {TypeDeclaration | null} */
+  typeDeclaration(sym, path = []) {
+    /** @type {TypeDeclaration | null} */
+    let target = { analysis: this.a, sym };
+    const seen = new Set();
+    for (let i = 0; target; ) {
+      if ('entry' in target) {
+        if (i === path.length) return target;
+        const entry = /** @type {{ entry: import('./index.js').TypedExport }} */ (target).entry.child(path[i++]);
+        target = entry ? { entry } : null;
+      } else if (target.sym?.use) {
+        const s = target.sym;
+        if (seen.has(s)) return null;
+        seen.add(s);
+        const imported = host.followImport(target.analysis, s);
+        if (imported) target = imported;
+        else {
+          const entry = inferFor(target.analysis).foreignExport(s);
+          target = entry ? { entry } : null;
+        }
+      } else if (target.sym?.foreignRegion) {
+        const entry = inferFor(target.analysis).foreignExport(target.sym);
+        target = entry ? { entry } : null;
+      } else {
+        if (i === path.length) return target;
+        const members = target.sym ? namespaceSymbols(target.sym) : exportedSymbols(target.analysis.root);
+        const child = members.get(path[i++]);
+        target = child ? { analysis: target.analysis, sym: child } : null;
+      }
+    }
+    return null;
+  }
+
+  /** @param {TypeDeclaration} target @returns {Map<string, TypeDeclaration>} */
+  typeMembers(target) {
+    const out = new Map();
+    if ('entry' in target) {
+      for (const name of target.entry.names()) {
+        const entry = target.entry.child(name);
+        if (entry) out.set(name, { entry });
+      }
+    } else {
+      const members = target.sym ? namespaceSymbols(target.sym) : exportedSymbols(target.analysis.root);
+      for (const [name, sym] of members) {
+        const declaration = inferFor(target.analysis).typeDeclaration(sym);
+        if (declaration) out.set(name, declaration);
+      }
+    }
+    return out;
+  }
+
+  /** The uninstantiated type for an editor display. @param {TypeDeclaration} target @returns {Type | null} */
+  typeOfDeclaration(target) {
+    if ('entry' in target) return target.entry.type()?.type ?? null;
+    if (!target.sym || target.sym.kind === 'namespace') return null;
+    const eng = inferFor(target.analysis);
+    const params = eng.tparamsOf(target.sym);
+    return eng.namedType(target.sym, params.length ? params : null, null);
+  }
+
+  /** @param {import('./index.js').TypedExport} entry @param {Type[] | null} args @param {(m: string, c: string) => void} report @returns {Type} */
+  foreignNamedType(entry, args, report) {
+    const declared = entry.type();
+    if (!declared) {
+      report(`'${entry.name}' refers to a value, but is being used as a type here`, 'value-as-type');
+      return ANY;
+    }
+    const { type, tparams } = declared;
+    if (!tparams.length) {
+      if (args?.length) report(`Type '${entry.name}' is not generic`, 'type-args');
+      return { ...type, alias: { name: entry.name, declaration: { entry } } };
+    }
+    const filled = checkTypeArgs(entry.name, tparams, args ?? [], this, report);
+    return { ...subst(type, new Map(tparams.map((p, i) => [p.id, filled[i]]))), alias: { name: entry.name, args: filled, declaration: { entry } } };
   }
 
   /**
@@ -481,7 +595,7 @@ export class Infer {
       if (decl) {
         const env = makeEnv(this, sym.declStart);
         (sym.typeParams ?? []).forEach((tp, i) => env.bind.set(tp, filled[i] ?? UNKNOWN));
-        const alias = { name: sym.name, args: filled.length ? filled : undefined };
+        const alias = { name: sym.name, args: filled.length ? filled : undefined, declaration: { analysis: this.a, sym } };
         if (decl.type === 'TypeAlias') {
           const v = resolveTypeNode(decl.value, env);
           t = v.k === 'tparam' || v.k === 'any' || v.k === 'unknown' ? v : { ...v, alias };
@@ -543,19 +657,41 @@ export class Infer {
       case 'function': case 'method': return this.fnType(sym);
       case 'property': return this.returnType(sym);
       case 'class': return { k: 'class', sym, a };
+      case 'namespace': case 'enum': return { k: 'namespace', sym, a };
+      case 'enumMember': return sym.enumValue === undefined ? UNKNOWN : lit(sym.enumValue);
       case 'type': case 'interface': case 'typeParam': return UNKNOWN; // types, not values
-      case 'foreign': return { k: 'foreign', lang: sym.lang ?? 'py' };
+      case 'foreign': {
+        const entry = this.foreignExport(sym);
+        return entry?.value() ?? (entry?.kind === 'namespace'
+          ? { k: 'module', lang: sym.lang ?? 'py', spec: sym.name, exports: entry }
+          : { k: 'foreign', lang: sym.lang ?? 'py' });
+      }
       case 'import': {
         const u = /** @type {NonNullable<Sym['use']>} */ (sym.use);
-        if (u.lang === 'krasl') {
-          const target = host.followImport(a, sym);
-          if (target) {
-            if (target.sym) return inferFor(target.analysis).typeOfSym(target.sym);
-            if (u.name === null) return { k: 'module', lang: 'krasl', spec: u.spec, file: target.file, a: target.analysis };
+        if (u.typeOnly) return UNKNOWN;
+        const target = host.followImport(a, sym);
+        if (target) {
+          if (target.sym) return inferFor(target.analysis).typeOfSym(target.sym);
+          if (u.name === null) return { k: 'module', lang: u.lang, spec: u.spec, file: target.file, a: target.analysis };
+        }
+        const entry = this.foreignExport(sym);
+        if (entry && (u.lang === 'js' || u.lang === 'ts')) {
+          if (u.name !== null) return entry.value() ?? UNKNOWN;
+          const fallback = entry.child('default')?.value();
+          if (fallback) return fallback;
+          const fields = new Map();
+          for (const name of entry.names()) {
+            const value = entry.child(name)?.value();
+            if (value) fields.set(name, value);
           }
-          return u.name === null ? { k: 'module', lang: 'krasl', spec: u.spec } : UNKNOWN;
+          return { k: 'dict', fields, ro: new Set(fields.keys()), decl: true, alias: { name: sym.name } };
+        }
+        if (entry) {
+          if (u.name !== null && entry.kind !== 'namespace') return entry.value() ?? { k: 'foreign', lang: u.lang };
+          return entry.value() ?? { k: 'module', lang: u.lang, spec: u.spec, exports: entry };
         }
         if (u.lang === 'js' || u.lang === 'ts') return ANY;
+        if (u.lang === 'krasl' && u.name !== null) return UNKNOWN;
         return u.name === null ? { k: 'module', lang: u.lang, spec: u.spec } : { k: 'foreign', lang: u.lang };
       }
       case 'field': {
@@ -569,22 +705,21 @@ export class Infer {
         return UNKNOWN;
       }
       case 'parameter': {
+        if (sym.path) {
+          const input = this.parameterInput(sym);
+          return applyPath(this, input, sym.path);
+        }
         let t = UNKNOWN;
         if (sym.default) t = widen(this.typeAt(sym.default));
         if (isNumeric(t)) t = NUM; // `n = 0` takes any number
-        if (t.k === 'unknown' && sym.lambda) {
-          t = this.contextualParam(sym);
-          // `([name, n]) => ...`: a destructured parameter takes its part of the argument
-          if (sym.path) t = applyPath(this, t, sym.path);
-        }
+        if (t.k === 'unknown' && sym.lambda) t = this.contextualParam(sym.lambda);
         if (t.k === 'nil') t = UNKNOWN;
         return sym.rest ? list(t) : t;
       }
       case 'variable': case 'constant': {
         if (sym.catchVar) return { k: 'js', name: 'Error' };
         if (sym.iter) {
-          const it = this.typeAt(sym.iter);
-          const base = sym.iter.mode === 'key' ? keyType(it) : sym.iter.mode === 'value' ? valueType(it) : elemType(it);
+          const base = this.bindingInput(sym);
           return sym.path ? applyPath(this, base, sym.path) : base;
         }
         if (sym.matchSubject) {
@@ -592,7 +727,7 @@ export class Infer {
           return sym.path ? applyPath(this, subj, sym.path) : UNKNOWN;
         }
         if (sym.init) {
-          let t = this.typeAt(sym.init);
+          let t = sym.path ? this.bindingValue(sym.init, sym.path[0]) : this.typeAt(sym.init);
           if (sym.path) t = applyPath(this, t, sym.path);
           if (sym.kind === 'variable') {
             // a `var` takes every value assigned to it
@@ -614,7 +749,50 @@ export class Infer {
     return UNKNOWN;
   }
 
-  /** @param {Sym} sym @param {Analysis} [a] @returns {Type} */
+  /** Type of the whole parameter before its binding pattern runs. @param {Sym} sym @returns {Type} */
+  parameterInput(sym) {
+    const { annotation, annotationStart, lambda } = sym;
+    return this.bindingInput({ annotation, annotationStart, lambda, value: sym.param?.default ?? sym.default }, sym.path?.[0]);
+  }
+
+  /** Type of the source value before its pattern runs. @param {import('./index.js').BindingInput} input @param {PathSeg} [step] @returns {Type} */
+  bindingInput(input, step) {
+    const annotated = this.bindingAnnotation(input, step);
+    if (annotated && annotated.k !== 'unknown') return annotated;
+    if (input.iter) {
+      const iterable = this.typeAt(input.iter);
+      return input.iter.mode === 'key' ? keyType(iterable) : input.iter.mode === 'value' ? valueType(iterable) : elemType(iterable);
+    }
+    const contextual = input.lambda ? this.contextualParam(input.lambda) : UNKNOWN;
+    return contextual.k === 'unknown' && input.value ? widen(this.bindingValue(input.value, step)) : contextual;
+  }
+
+  /** @param {import('./index.js').BindingInput} input @param {PathSeg} [step] @returns {Type | null} */
+  bindingAnnotation(input, step) {
+    if (!input.annotation || input.annotationStart === undefined) return null;
+    const type = this.annotationType(input.annotation, input.annotationStart);
+    if (type.alias?.name === 'JSX.Element' && input.immutable && input.value) {
+      const value = this.bindingValue(input.value, step);
+      const elements = parts(value);
+      if (elements.length && elements.every((part) => part.alias?.name === 'JSX.Element') && assignable(value, type, this)) return value;
+    }
+    return type;
+  }
+
+  /** Project a single step of a binding pattern. @param {Type} type @param {PathSeg} seg */
+  bindingType(type, seg) { return applyPath(this, type, [seg]); }
+
+  /** Keep the positions of a list literal when its value is immediately unpacked. @param {Range} range @param {PathSeg} [step] @returns {Type} */
+  bindingValue(range, step) {
+    const key = typeof step === 'object' ? ('key' in step ? step.key : step.from) : step;
+    if (typeof key !== 'number') return this.typeAt(range);
+    let node = this.parseExpr(range);
+    while (node?.type === 'Paren') node = node.expr;
+    if (node?.type !== 'List' || node.elements.some((element) => element.spread)) return this.typeAt(range);
+    return { k: 'tuple', of: node.elements.map((element) => widen(this.typeOf(element.value, range.start))) };
+  }
+
+  /** @param {Sym} sym @param {Analysis} [a] @returns {FunctionType} */
   fnType(sym, a = this.a) {
     const eng = inferFor(a);
     const params = (sym.params ?? []).map((p) => {
@@ -625,10 +803,11 @@ export class Infer {
         const d = widen(eng.typeAt(p.default));
         type = isNumeric(d) ? NUM : d.k === 'nil' || d.k === 'unknown' ? undefined : d;
       }
-      return { name: p.name, label: p.label, optional: !!p.default, rest: !!p.rest, type: type && p.rest ? list(type) : type };
+      return { name: p.name, label: p.label, pattern: p.pattern, positionalOnly: !!p.pattern, optional: !!p.default, rest: !!p.rest, type: type && p.rest ? list(type) : type };
     });
     const tparams = eng.tparamsOf(sym);
-    return { k: 'fn', name: sym.name, params, ret: () => eng.returnType(sym), sym, a, async: sym.async, tparams: tparams.length ? tparams : undefined };
+    return { k: 'fn', name: sym.name, params, ret: () => eng.returnType(sym), sym, a, async: sym.async,
+      tparams: tparams.length ? tparams : undefined, overloads: sym.overloads?.map((s) => eng.fnType(s)) };
   }
 
   /** The declared return type of a function (unwrapping `Promise` for async ones), or null. @param {Sym} sym @returns {Type | null} */
@@ -655,8 +834,11 @@ export class Infer {
       else if (sym.bodyRange?.kind === 'expr') t = widen(this.typeAt(sym.bodyRange));
       else if (sym.bodyRange?.kind === 'block') t = widen(this.blockValue(sym.bodyRange));
       else if (sym.bodyRange?.kind === 'foreign') {
-        const m = /^\s*(\w+)/.exec(this.a.src.slice(sym.bodyRange.start, sym.bodyRange.start + 12));
-        t = m && ['js', 'ts', 'jsx', 'tsx', 'javascript', 'typescript'].includes(m[1]) ? ANY : { k: 'foreign', lang: m?.[1] === 'python' ? 'py' : m?.[1] ?? 'py' };
+        const body = this.parseExpr(sym.bodyRange);
+        if (body?.type === 'ForeignExpr') {
+          t = this.jsxType(body, sym.bodyRange.start, 'body')
+            ?? (body.lang === 'js' || body.lang === 'ts' ? ANY : { k: 'foreign', lang: body.lang });
+        }
       }
       if (sym.async && !(t.k === 'js' && t.name === 'Promise')) t = { k: 'js', name: 'Promise', args: [t] };
     } catch { t = UNKNOWN; }
@@ -688,6 +870,7 @@ export class Infer {
       case 'Return': out.push(s.value ? this.typeOf(s.value, base) : NIL); return;
       case 'Throw': return;
       case 'ExprStmt': if (last) out.push(this.typeOf(s.expr, base)); return;
+      case 'ForeignStmt': if (last) out.push(this.jsxType(s, base, 'tail') ?? UNKNOWN); return;
       case 'If': {
         const branch = (/** @type {Node | null} */ b) => {
           if (!b) { if (last) out.push(NIL); return; }
@@ -724,10 +907,9 @@ export class Infer {
    * The type a lambda parameter takes from where the lambda is used: `xs.map(x => ...)`,
    * `filter(xs, x => ...)`, an annotated parameter (`apply(f: fn(int) -> str)`), an annotated
    * `let f: fn(int) -> int = x => ...`.
-   * @param {Sym} sym @returns {Type}
+   * @param {NonNullable<Sym['lambda']>} lam @returns {Type}
    */
-  contextualParam(sym) {
-    const lam = /** @type {NonNullable<Sym['lambda']>} */ (sym.lambda);
+  contextualParam(lam) {
     const at = lam.at, index = lam.index;
     // `let f: fn(int) -> str = x => ...`
     const holder = this.a.symbols.find((s) => s.init && s.init.start === at && s.annotation);
@@ -746,8 +928,8 @@ export class Infer {
     if (!call || !call.name) return UNKNOWN;
     const arg = call.args[argIndex];
     if (call.dotted) {
-      const recv = this.receiverType(call.objStart, call.calleeStart);
-      const r = widen(deref(recv));
+      const recv = nonNil(this.receiverType(call.objStart, call.calleeStart));
+      const r = widen(recv);
       const elem = elemType(r);
       if (r.k === 'list' || r.k === 'tuple' || (r.k === 'js' && r.name === 'Set')) {
         const m = call.name;
@@ -775,41 +957,43 @@ export class Infer {
    * @param {Type} callee0 @param {Call} call @param {number} argIndex @param {number} index @returns {Type}
    */
   paramFromCallee(callee0, call, argIndex, index) {
+    const explicit = this.typeArgsAt(call.typeArgs);
     const callee = deref(callee0);
-    /** @type {ParamInfo[] | null} */
-    let params = null;
-    /** @type {TParam[]} */
-    let tparams = [];
-    if (callee.k === 'fn') { params = callee.params; tparams = callee.tparams ?? []; }
-    else if (callee.k === 'class') {
-      const init = this.instanceMember({ k: 'instance', sym: callee.sym, a: callee.a }, 'init', true);
-      const it = init ? deref(init.type()) : null;
-      if (it && it.k === 'fn') { params = it.params; tparams = this.tparamsOf(callee.sym); }
+    const fn = callee.k === 'fn' ? callee : this.constructorSignature(callee) ?? (explicit ? this.catalogSignature(callee, false) : null);
+    if (!fn) return UNKNOWN;
+    const args = [];
+    /** @type {Map<string, Type>} */
+    const named = new Map();
+    for (let i = 0; i < call.args.length; i++) {
+      const item = call.args[i];
+      const text = this.a.src.slice(item.start, item.end);
+      const start = item.name ? item.start + text.indexOf('=') + 1 : item.start;
+      const value = i === argIndex || item.spread || /=>|^\s*fn\b/.test(text) ? UNKNOWN : this.typeAt({ start, end: item.end });
+      if (item.name) named.set(item.name, value);
+      else args.push(value);
     }
-    if (!params) return UNKNOWN;
+    const selected = this.selectOverload(fn, args, named, explicit);
+    const params = selected?.params;
+    if (!selected || !params) return UNKNOWN;
     const arg = call.args[argIndex];
-    const p = arg.name ? params.find((x) => x.name === arg.name) : params[Math.min(argIndex, params.length - 1)];
+    const position = call.args.slice(0, argIndex).filter((x) => !x.name).length;
+    const positional = params.filter((p) => !p.keywordOnly && !p.keywordRest);
+    const p = arg.name ? namedParameter(params, arg.name) : positional[position] ?? positional.find((x) => x.rest);
     if (!p || !p.type) return UNKNOWN;
-    let pt = deref(p.type);
+    let pt = deref(subst(p.type, this.callMap(selected, args, named, explicit)));
     if (p.rest && pt.k === 'list') pt = deref(pt.of);
     if (pt.k === 'union') pt = deref(nonNil(pt));
     if (pt.k !== 'fn' || !pt.params?.[index]?.type) return UNKNOWN;
-    let t = /** @type {Type} */ (pt.params[index].type);
-    if (tparams.length && mentionsTparam(t)) {
-      // infer type parameters from the other (non-function) arguments
-      /** @type {Map<object, Type[]>} */
-      const found = new Map();
-      const ids = new Set(tparams.map((x) => x.id));
-      call.args.forEach((x, k) => {
-        if (k === argIndex) return;
-        const text = this.a.src.slice(x.start, x.end);
-        if (/=>|^\s*fn\b/.test(text)) return;
-        const q = x.name ? params?.find((y) => y.name === x.name) : params?.[Math.min(k, (params?.length ?? 1) - 1)];
-        if (q?.type) inferArgs(q.type, this.typeAt(x.name ? { start: x.start + text.indexOf('=') + 1, end: x.end } : x), ids, found);
-      });
-      t = subst(t, solveArgs(tparams, found, this));
-    }
-    return t;
+    return pt.params[index].type;
+  }
+
+  /** @param {Range} [range] @returns {Type[] | null} */
+  typeArgsAt(range) {
+    if (!range) return null;
+    try {
+      const parser = new Parser(this.a.src.slice(range.start, range.end), '<type arguments>');
+      return parser.parseTypeArgs().map((x) => resolveTypeNode(x, makeEnv(this, range.start)));
+    } catch { return null; }
   }
 
   /** Type of the receiver chain `src[objStart, dot)` (`a.b(c)` in `a.b(c).name`). @param {number} objStart @param {number} memberStart */
@@ -844,6 +1028,7 @@ export class Infer {
       case 'Template': return STR;
       case 'Bool': return lit(!!n.value);
       case 'Nil': return NIL;
+      case 'NativeLiteral': return n.value;
       case 'Paren': return this.typeOf(n.expr, base);
       case 'List': {
         /** @type {Type[]} */
@@ -908,15 +1093,17 @@ export class Infer {
           }
           return valueType(obj);
         }
-        if (obj.k === 'instance' && idx.k === 'lit') { const m = this.member(obj, String(idx.v)); if (m) return m.type(); }
+        if ((obj.k === 'instance' || obj.k === 'namespace') && idx.k === 'lit') {
+          const m = this.member(obj, String(idx.v));
+          if (m) return m.type();
+        }
         return UNKNOWN;
       }
       case 'Slice': {
         const obj = widen(deref(this.typeOf(n.object, base)));
         return obj.k === 'str' || obj.k === 'list' ? obj : obj.k === 'tuple' ? list(elemType(obj)) : UNKNOWN;
       }
-      case 'Call': return this.callType(n, base);
-      case 'New': return this.construct(this.typeOf(n.callee, base));
+      case 'Call': case 'New': return this.callType(n, base);
       case 'Binary': return this.binaryNode(n, base);
       case 'Unary': {
         if (n.op === '!') return BOOL;
@@ -946,7 +1133,7 @@ export class Infer {
           /** @type {Node[]} */
           const body = b.body ?? [];
           const last = body[body.length - 1];
-          return last && last.type === 'ExprStmt' ? this.typeOf(last.expr, base) : last ? UNKNOWN : NIL;
+          return last ? this.tailValue(last, base) : NIL;
         };
         return union(val(n.cons), val(n.alt));
       }
@@ -958,7 +1145,7 @@ export class Infer {
             /** @type {Node[]} */
             const body = arm.body.body?.body ?? [];
             const last = body[body.length - 1];
-            out.push(last && last.type === 'ExprStmt' ? this.typeOf(last.expr, base) : UNKNOWN);
+            out.push(this.tailValue(last, base));
           } else out.push(this.typeOf(arm.body, base));
         }
         return out.length ? union(...out) : UNKNOWN;
@@ -967,12 +1154,50 @@ export class Infer {
         /** @type {Node[]} */
         const body = n.body?.body ?? [];
         const last = body[body.length - 1];
-        return last && last.type === 'ExprStmt' ? this.typeOf(last.expr, base) : UNKNOWN;
+        return this.tailValue(last, base);
       }
-      case 'ForeignExpr': return n.lang === 'js' || n.lang === 'ts' ? ANY : { k: 'foreign', lang: n.lang };
+      case 'ForeignExpr': {
+        const jsx = this.jsxType(n, base, 'expr');
+        if (jsx) return jsx;
+        const call = this.directForeignCall(n, base);
+        return call ? this.callType(call, base) : n.lang === 'js' || n.lang === 'ts' ? ANY : { k: 'foreign', lang: n.lang };
+      }
       case 'Yield': return UNKNOWN;
     }
     return UNKNOWN;
+  }
+
+  /** @param {Node | undefined} last @param {number} base @returns {Type} */
+  tailValue(last, base) {
+    if (last?.type === 'ExprStmt') return this.typeOf(last.expr, base);
+    return last?.type === 'ForeignStmt' ? this.jsxType(last, base, 'tail') ?? UNKNOWN : UNKNOWN;
+  }
+
+  /** @param {{ jsx?: boolean, code?: string, pos: number }} n @param {number} base @param {'expr' | 'tail' | 'body'} form */
+  jsxType(n, base, form) {
+    if (!n.jsx || n.code === undefined) return null;
+    const type = jsxValue(n.code, form, (name) => {
+      const [head, ...rest] = name.split('.');
+      let type = this.identType(head, base + n.pos + 1);
+      for (const key of rest) type = this.member(type, key)?.type() ?? UNKNOWN;
+      return type;
+    });
+    if (!type) return null;
+    const isElement = (/** @type {Type} */ value) => value.alias?.name === 'JSX.Element';
+    const alternatives = parts(type);
+    if (!alternatives.some(isElement)) return type;
+    const runtime = host.jsxRuntimeType?.(this.a);
+    return runtime ? union(...alternatives.map((value) => isElement(value) ? runtime : value)) : type;
+  }
+
+  jsxElementType() { return host.jsxRuntimeType?.(this.a) ?? jsxElement(); }
+
+  /** @param {Node} n @param {number} base @returns {Node | null} */
+  directForeignCall(n, base) {
+    const call = foreignCall(n);
+    if (!call) return null;
+    const callee = deref(this.typeOf(call.callee, base));
+    return callee.k === 'fn' && !callee.builtin && !callee.constructOnly ? call : null;
   }
 
   /**
@@ -1001,17 +1226,21 @@ export class Infer {
 
   /** @param {Node} n @param {number} base @returns {Type} */
   lambdaType(n, base) {
-    const params = (n.params ?? []).map((/** @type {any} */ p) => {
-      const name = p.name ?? '…';
+    const at = base + n.pos;
+    const params = (n.params ?? []).map((/** @type {any} */ p, /** @type {number} */ index) => {
+      const sym = this.a.symbols.find((s) => s.lambda?.at === at && s.lambda.index === index);
+      const pattern = sym?.param?.pattern;
+      const name = p.name ?? pattern ?? '…';
       /** @type {Type | undefined} */
       let type = p.typeAnn ? this.annotationNodeType(p.typeAnn, base) : undefined;
       if (!type) {
-        // the type the analyzer worked out for the parameter (contextual typing)
-        const at = base + (p.pattern?.pos ?? p.pos ?? n.pos);
-        const sym = this.a.symbols.find((s) => s.kind === 'parameter' && s.start === at);
-        if (sym) { const t = this.typeOfSym(sym); if (t.k !== 'unknown') type = t; }
+        if (sym) {
+          const t = sym.path ? this.parameterInput(sym) : this.typeOfSym(sym);
+          if (t.k !== 'unknown') type = t;
+        }
       }
-      return { name, label: p.typeAnn ? `${name}: ${p.typeAnn.text}` : name, rest: !!p.rest, optional: !!p.default, type };
+      if (p.rest && p.typeAnn && type) type = list(type);
+      return { name, label: p.typeAnn ? `${name}: ${p.typeAnn.text}` : name, pattern, positionalOnly: !p.name, rest: !!p.rest, optional: !!p.default, type };
     });
     const body = n.body;
     const self = this;
@@ -1022,6 +1251,7 @@ export class Infer {
         if (!body) return UNKNOWN;
         if (body.type) return self.typeOf(body, base);
         if (body.expr) return self.typeOf(body.expr, base);
+        if (body.foreign?.jsx) return self.jsxType(body.foreign, base, 'body') ?? ANY;
         if (body.block) {
           const b = body.block;
           /** @type {Type[]} */
@@ -1049,11 +1279,12 @@ export class Infer {
       const args = (r.args ?? []).filter((/** @type {any} */ x) => !x.name).map((/** @type {any} */ x) => this.typeOf(x.value, base));
       const hole = (r.args ?? []).findIndex((/** @type {any} */ x) => x.value?.type === 'Ident' && x.value.name === '_');
       if (hole >= 0) args[hole] = left; else args.unshift(left);
-      return this.applyCallable(f, args, new Map(), null, base);
+      return this.applyCallable(f, args, new Map(), r, base);
     }
     if (r?.type === 'Call' && r.callee?.type === 'Member' && r.callee.object?.type === 'PipeHole') {
       const m = this.member(left, String(r.callee.prop));
-      return m ? this.applyCallable(m.type(), [], new Map(), null, base, String(r.callee.prop), left) : UNKNOWN;
+      const args = (r.args ?? []).map((x) => this.typeOf(x.value, base));
+      return m ? this.applyCallable(m.type(), args, new Map(), r, base, String(r.callee.prop), left) : UNKNOWN;
     }
     return UNKNOWN;
   }
@@ -1124,8 +1355,15 @@ export class Infer {
     /** @type {Map<string, Type>} */
     const named = new Map();
     for (const x of n.args ?? []) {
-      if (x.name) named.set(x.name, this.typeOf(x.value, base));
-      else if (!x.spread && !x.kwspread) args.push(this.typeOf(x.value, base));
+      if (x.name) named.set(x.name, this.literalTypeOf(x.value, base));
+      else if (!x.spread && !x.kwspread) args.push(this.literalTypeOf(x.value, base));
+    }
+    if (n.type === 'New') {
+      const f = this.typeOf(callee, base);
+      const explicit = this.explicitArgs(n, base);
+      const resolved = deref(f);
+      const signature = resolved.k === 'fn' ? resolved : explicit ? this.catalogSignature(resolved, true) : null;
+      return signature ? this.applyCallable(signature, args, named, n, base) : this.construct(f, args, named, explicit);
     }
     if (callee?.type === 'Member') {
       const recv = this.typeOf(callee.object, base);
@@ -1135,7 +1373,88 @@ export class Infer {
       return n.optional || callee.optional ? union(r, NIL) : r;
     }
     const f = this.typeOf(callee, base);
-    return this.applyCallable(f, args, named, n, base);
+    const result = this.applyCallable(n.optional ? nonNil(f) : f, args, named, n, base);
+    return n.optional ? union(result, NIL) : result;
+  }
+
+  /** @param {Node | null} n @param {number} base @returns {Type[] | null} */
+  explicitArgs(n, base) {
+    return n?.typeArgs ? n.typeArgs.map((x) => resolveTypeNode(x, makeEnv(this, base))) : null;
+  }
+
+  /**
+   * @param {FunctionType} f @param {Type[]} args @param {Map<string, Type>} named
+   * @param {Type[] | null} explicit @param {(message: string, code: string) => void} [report]
+   */
+  callMap(f, args, named, explicit, report = () => {}) {
+    if (!explicit) return this.inferCall(f, args, named);
+    const params = f.tparams ?? [];
+    if (!params.length) report(`'${f.name ?? 'This callable'}' is not generic`, 'type-args');
+    const filled = params.length ? checkTypeArgs(f.name ?? 'call', params, explicit, this, report) : [];
+    return new Map(params.map((p, i) => [p.id, filled[i]]));
+  }
+
+  /** @param {Type} t @returns {FunctionType | null} */
+  constructorSignature(t) {
+    if (t.k !== 'class') return null;
+    const init = this.instanceMember({ k: 'instance', sym: t.sym, a: t.a }, 'init', true);
+    const signature = init ? deref(init.type()) : null;
+    const tparams = this.engineFor(t.a).tparamsOf(t.sym);
+    if (!signature || signature.k !== 'fn') return { k: 'fn', name: t.sym.name, params: [], ret: () => UNKNOWN, tparams };
+    const overloads = signature.overloads?.map((fn) => ({ ...fn, tparams }));
+    return { ...signature, name: t.sym.name, tparams, overloads, sym: undefined };
+  }
+
+  /** @param {Type} t @param {boolean} construct @returns {FunctionType | null} */
+  catalogSignature(t, construct) {
+    let name = 'fn', sigs, sub;
+    if (t.k === 'jsfn') ({ name, sigs, subst: sub } = t);
+    else if (t.k === 'js') {
+      const def = jsType(t.name);
+      name = t.name.replace(/Constructor$|\$Type$/, '');
+      sigs = construct ? def?.new : def?.call;
+    }
+    if (!sigs?.length) return null;
+    const signatures = sigs.filter((s) => s.includes('(')).map((sig) => catalogFunction(name, sig, sub));
+    const generic = signatures.filter((f) => f.tparams?.length);
+    if (generic.length) return generic.length === 1 ? generic[0] : { ...generic[0], overloads: generic };
+    // Some constructor entries only carry an erased signature in the catalog.
+    const params = construct ? jsType(name)?.g : undefined;
+    if (params?.length) {
+      const tparams = params.map((name) => ({ k: /** @type {const} */ ('tparam'), name, id: {} }));
+      return { k: 'fn', name, params: null, tparams, ret: () => ({ k: 'js', name, args: tparams }) };
+    }
+    return signatures[0] ?? null;
+  }
+
+  /**
+   * @param {FunctionType} f @param {Type[]} args @param {Map<string, Type>} named @param {Type[] | null} explicit
+   * @param {boolean} [strict] @returns {FunctionType | null}
+   */
+  selectOverload(f, args, named, explicit, strict = false) {
+    if (!f.overloads) return f;
+    for (const signature of f.overloads) {
+      const params = signature.params ?? [];
+      const positional = params.filter((p) => !p.keywordOnly && !p.keywordRest);
+      const rest = positional.find((p) => p.rest);
+      const filled = new Set(positional.slice(0, args.length));
+      if ((!rest && args.length > positional.length) || [...named.keys()].some((name) => {
+        const p = namedParameter(params, name);
+        return !p || filled.has(p);
+      })) continue;
+      if (params.some((p) => !filled.has(p) && !p.optional && !p.rest && (!named.has(p.name) || p.positionalOnly))) continue;
+      let invalid = false;
+      const map = this.callMap(signature, args, named, explicit, () => { invalid = true; });
+      if (invalid) continue;
+      const fits = (arg, p, positional = true) => {
+        if (!p?.type || isLoose(arg)) return true;
+        const expected = deref(subst(p.type, map));
+        return assignable(arg, positional && p.rest && expected.k === 'list' ? expected.of : expected, this, { strict });
+      };
+      if (args.every((arg, i) => fits(arg, positional[i] ?? rest)) &&
+          [...named].every(([name, arg]) => fits(arg, namedParameter(params, name), false))) return signature;
+    }
+    return null;
   }
 
   /**
@@ -1149,14 +1468,14 @@ export class Infer {
     /** @type {Map<object, Type[]>} */
     const found = new Map();
     const ids = new Set(tparams.map((t) => t.id));
-    const ps = f.params;
+    const ps = f.params.filter((p) => !p.keywordOnly && !p.keywordRest);
     args.forEach((a, i) => {
       const p = ps[Math.min(i, ps.length - 1)];
       if (!p || !p.type) return;
       if (p.rest) { const pt = deref(p.type); inferArgs(pt.k === 'list' ? pt.of : pt, a, ids, found); }
       else if (i < ps.length) inferArgs(p.type, a, ids, found);
     });
-    for (const [name, a] of named) { const p = ps.find((x) => x.name === name); if (p?.type) inferArgs(p.type, a, ids, found); }
+    for (const [name, a] of named) { const p = namedParameter(f.params, name); if (p?.type) inferArgs(p.type, a, ids, found); }
     return solveArgs(tparams, found, this);
   }
 
@@ -1168,16 +1487,23 @@ export class Infer {
    */
   applyCallable(f0, args, named, node, base, method, recv0) {
     const f = deref(f0);
+    if (node?.typeArgs && (f.k === 'js' || f.k === 'jsfn')) {
+      const signature = this.catalogSignature(f, node.type === 'New');
+      if (signature) return this.applyCallable(signature, args, named, node, base);
+    }
     const recv = recv0 ? widen(deref(recv0)) : undefined;
     switch (f.k) {
       case 'fn': {
         if (f.builtin) return builtinReturn(f.builtin, args);
+        const explicit = this.explicitArgs(node, base);
+        const signature = this.selectOverload(f, args, named, explicit);
+        if (!signature) return UNKNOWN;
         let r = UNKNOWN;
-        try { r = f.ret(); } catch { return UNKNOWN; }
-        if (f.tparams?.length) r = subst(r, this.inferCall(f, args, named));
+        try { r = signature.ret(); } catch { return UNKNOWN; }
+        if (signature.tparams?.length) r = subst(r, this.callMap(signature, args, named, explicit));
         return r;
       }
-      case 'class': return this.construct(f, args, named);
+      case 'class': return this.construct(f, args, named, this.explicitArgs(node, base));
       case 'jsfn': {
         if (method && recv && (recv.k === 'list' || recv.k === 'tuple')) {
           const elem = elemType(recv);
@@ -1211,19 +1537,16 @@ export class Infer {
     return UNKNOWN;
   }
 
-  /** `C(args)` / `new C(args)`: an instance, with the class's type arguments inferred from `init`. @param {Type} c0 @param {Type[]} [args] @param {Map<string, Type>} [named] @returns {Type} */
-  construct(c0, args = [], named = new Map()) {
+  /** `C(args)` / `new C(args)`: an instance, with the class's type arguments inferred from `init`. @param {Type} c0 @param {Type[]} [args] @param {Map<string, Type>} [named] @param {Type[] | null} [explicit] @returns {Type} */
+  construct(c0, args = [], named = new Map(), explicit = null) {
     const c = deref(c0);
     if (c.k === 'class') {
       const tps = this.engineFor(c.a).tparamsOf(c.sym);
       if (!tps.length) return { k: 'instance', sym: c.sym, a: c.a };
-      const init = this.instanceMember({ k: 'instance', sym: c.sym, a: c.a }, 'init', true);
-      const it = init ? deref(init.type()) : null;
-      if (it && it.k === 'fn') {
-        const map = this.inferCall({ ...it, tparams: tps }, args, named);
-        return { k: 'instance', sym: c.sym, a: c.a, args: tps.map((t) => map.get(t.id) ?? UNKNOWN) };
-      }
-      return { k: 'instance', sym: c.sym, a: c.a, args: tps.map(() => UNKNOWN) };
+      const signature = this.constructorSignature(c);
+      const selected = signature && this.selectOverload(signature, args, named, explicit);
+      const map = selected ? this.callMap(selected, args, named, explicit) : new Map();
+      return { k: 'instance', sym: c.sym, a: c.a, args: tps.map((t) => map.get(t.id) ?? UNKNOWN) };
     }
     if (c.k === 'js') {
       const t = jsType(c.name);
@@ -1299,7 +1622,7 @@ export class Infer {
       // without type arguments (constructing, or `self` in the class) the parameters stay as they are
       if (cur.args) tps.forEach((tp, i) => local.set(tp.id, subst(cur?.args?.[i] ?? UNKNOWN, map)));
       map = local;
-      const m = cur.sym.children.find((c) => c.name === name && !!c.isStatic === statics && (any || name !== 'init'));
+      const m = cur.sym.children.find((c) => !c.overloadSignature && c.name === name && !!c.isStatic === statics && (any || name !== 'init'));
       if (m) {
         const mm = map;
         return { ...symMember(eng, m, cur.a), type: () => subst(eng.typeOfSym(m), mm) };
@@ -1370,7 +1693,23 @@ export class Infer {
       case 'module':
         if (t.a) {
           const eng = inferFor(t.a);
-          for (const s of t.a.root.symbols) if (s.exported && s.kind !== 'type' && s.kind !== 'interface') add(symMember(eng, s, t.a));
+          for (const [name, s] of exportedSymbols(t.a.root)) {
+            if (isRuntimeSymbol(s)) add({ ...symMember(eng, s, t.a), name, readonly: true });
+          }
+        }
+        if (t.exports) {
+          for (const name of t.exports.names()) {
+            const m = foreignMember(t.exports, name, t.lang);
+            if (m) add(m);
+          }
+        }
+        break;
+      case 'foreignInstance':
+        for (const [name, value] of t.fields()) add({ name, kind: value.k === 'fn' ? 'method' : 'field', detail: `${name}: ${show(value)}`, type: () => value });
+        break;
+      case 'namespace':
+        for (const [name, s] of namespaceSymbols(t.sym)) {
+          if (isRuntimeSymbol(s)) add({ ...symMember(inferFor(t.a), s, t.a), name, readonly: true });
         }
         break;
       case 'str':
@@ -1390,7 +1729,14 @@ export class Infer {
         add({ name: 'start', kind: 'field', detail: 'start: num', type: () => NUM });
         add({ name: 'end', kind: 'field', detail: 'end: num', type: () => NUM });
         break;
-      case 'fn': case 'jsfn': for (const m of jsTypeMembers({ k: 'js', name: 'Function' })) add(m); break;
+      case 'fn':
+        if (t.native) for (const name of t.native.names()) {
+          const member = foreignMember(t.native, name, t.foreign ?? 'js');
+          if (member) add(member);
+        }
+        for (const m of jsTypeMembers({ k: 'js', name: 'Function' })) add(m);
+        break;
+      case 'jsfn': for (const m of jsTypeMembers({ k: 'js', name: 'Function' })) add(m); break;
       case 'js': for (const m of jsTypeMembers(t)) add(m); break;
       case 'tparam': if (t.bound) for (const m of this.members(t.bound)) add(m); break;
       case 'inter': for (const p of t.of) for (const m of this.members(p)) add(m); break;
@@ -1426,6 +1772,15 @@ export class Infer {
     if (t.k === 'instance' || t.k === 'class') {
       if (t.k === 'class' && name === 'name') return { name, kind: 'property', detail: 'name: str', type: () => STR };
       return this.instanceMember(t, name);
+    }
+    if (t.k === 'namespace') {
+      const s = namespaceSymbols(t.sym).get(name);
+      return s && isRuntimeSymbol(s) ? { ...symMember(inferFor(t.a), s, t.a), name, readonly: true } : undefined;
+    }
+    if (t.k === 'module' && t.exports) return foreignMember(t.exports, name, t.lang);
+    if (t.k === 'foreignInstance') {
+      const value = t.fields().get(name);
+      return value ? { name, kind: value.k === 'fn' ? 'method' : 'field', detail: `${name}: ${show(value)}`, type: () => value } : undefined;
     }
     if (t.k === 'dict' && t.fields?.has(name)) {
       const ft = /** @type {Type} */ (t.fields.get(name));
@@ -1599,6 +1954,12 @@ export class Infer {
           if (!k) return;
           if (other.type === 'Nil') { set(k, (t) => (positive ? narrowTo(t, NIL, this) : nonNil(t))); return; }
           if (op === 'is' || op === 'is not') {
+            const native = deref(this.typeOf(other, base));
+            const instance = native.k === 'fn' && native.native?.kind === 'class' ? native.native.type()?.type : null;
+            if (instance) {
+              set(k, (t) => positive ? narrowTo(t, instance, this) : narrowExclude(t, instance, this));
+              return;
+            }
             if (other.type === 'Ident') {
               const builtin = narrowIs(UNKNOWN, other.name, false);
               const cls = resolve(this.a, other.name, base + other.pos);
@@ -1713,15 +2074,69 @@ function arith(l, r) {
 /** @param {Infer} eng @param {Type} t @param {PathSeg[]} path @returns {Type} */
 function applyPath(eng, t, path) {
   let cur = t;
-  for (const seg of path) {
-    const c = widen(deref(cur));
-    if (typeof seg === 'number') cur = c.k === 'list' ? c.of : c.k === 'tuple' ? (c.of[seg] ?? c.rest ?? UNKNOWN) : c.k === 'str' ? STR : UNKNOWN;
-    else if (typeof seg === 'string') {
-      if (c.k === 'dict') cur = c.fields?.get(seg) ?? (c.value ?? UNKNOWN);
-      else { const m = eng.member(c, seg); cur = m ? m.type() : UNKNOWN; }
-    } else cur = c.k === 'list' ? c : c.k === 'tuple' ? list(elemType(c)) : c.k === 'dict' ? dictOf(valueType(c)) : UNKNOWN;
+  for (const [i, seg] of path.entries()) {
+    const fallback = typeof seg === 'object' && 'default' in seg ? eng.bindingValue(seg.default, path[i + 1]) : null;
+    cur = projectBinding(cur, seg, fallback, (type, name) => eng.member(type, name));
   }
   return cur;
+}
+
+/** @typedef {(type: Type, name: string) => Pick<MemberInfo, 'type' | 'optional'> | undefined} BindingMember */
+
+/**
+ * Read one slot of a binding pattern. A member resolver adds language-specific
+ * fields when the source is more than a structural record.
+ * @param {Type} type @param {PathSeg} seg @param {Type | null} [fallback] @param {BindingMember} [member]
+ * @returns {Type}
+ */
+export function projectBinding(type, seg, fallback = null, member) {
+  return union(...parts(type).map((part) => bindingStep(deref(part), seg, fallback, member)));
+}
+
+/** @param {Type} type @param {PathSeg} seg @param {Type | null} fallback @param {BindingMember} [member] @returns {Type} */
+function bindingStep(type, seg, fallback, member) {
+  if (type.k === 'tparam' && type.bound) return bindingStep(deref(type.bound), seg, fallback, member);
+  if (typeof seg === 'object' && 'rest' in seg) {
+    if (type.k === 'list') return list(type.of);
+    if (type.k === 'tuple') return { k: 'tuple', of: type.of.slice(seg.from ?? 0), rest: type.rest };
+    if (type.k !== 'dict') return UNKNOWN;
+    const omitted = new Set(seg.omit);
+    const fields = type.fields && new Map([...type.fields].filter(([key]) => !omitted.has(key)));
+    const opt = type.opt && new Set([...type.opt].filter((key) => !omitted.has(key)));
+    return { k: 'dict', fields, opt, methods: type.methods, value: type.value, key: type.key, decl: type.decl, open: type.open };
+  }
+  const key = typeof seg === 'object' ? seg.key : seg;
+  /** @type {Type} */
+  let value = UNKNOWN;
+  let missing = false;
+  if (typeof key === 'number') {
+    if (type.k === 'tuple') {
+      value = type.of[key] ?? type.rest ?? NEVER;
+      missing = key >= type.of.length;
+    } else if (type.k === 'list' || type.k === 'str' || type.k === 'range') {
+      value = elemType(type);
+      missing = !!fallback;
+    }
+  } else {
+    const field = type.k === 'dict' && type.fields?.get(key);
+    const found = !field && member?.(type, key);
+    if (field && type.k === 'dict') {
+      value = field;
+      missing = !!type.opt?.has(key);
+    } else if (found) {
+      value = found.type();
+      missing = !!found.optional;
+    } else if (type.k === 'dict' && type.value) {
+      value = type.value;
+      missing = !!type.decl;
+    } else if (type.k === 'dict' && type.fields && !type.open) {
+      value = NEVER;
+      missing = true;
+    }
+  }
+  if (missing) return union(value, fallback ? widenFor(fallback, value) : NIL);
+  if (fallback && type.k === 'unknown') return widen(fallback);
+  return value;
 }
 
 /** @param {Infer} eng @param {Sym} s @param {Analysis} a @returns {MemberInfo} */
@@ -1732,6 +2147,41 @@ function symMember(eng, s, a) {
     name: s.name, kind, sym: s, a,
     detail: kind === 'field' ? `${s.name}: ${show(eng.typeOfSym(s))}` : s.detail,
     type: () => eng.typeOfSym(s),
+  };
+}
+
+/** @param {Sym} s */
+function isRuntimeSymbol(s) {
+  return s.kind !== 'type' && s.kind !== 'interface' && !s.use?.typeOnly;
+}
+
+/** @param {ParamInfo[]} params @param {string} name */
+export function namedParameter(params, name) {
+  return params.find((p) => p.name === name && !p.positionalOnly && !p.keywordRest && !p.rest)
+    ?? params.find((p) => p.keywordRest);
+}
+
+/** @param {import('./index.js').TypedExport} module @param {string} name @param {string} lang @returns {MemberInfo | undefined} */
+function foreignMember(module, name, lang) {
+  const entry = module.child(name);
+  if (!entry || entry.kind === 'type' || entry.kind === 'interface' && !entry.value()) return undefined;
+  const value = entry.value() ?? (entry.kind === 'namespace' ? /** @type {Type} */ ({ k: 'module', lang, spec: name, exports: entry }) : null);
+  return value ? { name, kind: value.k === 'fn' ? 'method' : 'field', detail: `${name}: ${show(value)}`, type: () => value, doc: entry.documentation?.() } : undefined;
+}
+
+/** @param {string} name @param {string} signature @param {Record<string, Type>} [outer] @returns {FunctionType} */
+function catalogFunction(name, signature, outer = {}) {
+  const { generics, params, ret } = splitSig(signature);
+  /** @type {TParam[]} */
+  const tparams = generics.map((name) => ({ k: 'tparam', name, id: {} }));
+  const types = { ...outer, ...Object.fromEntries(tparams.map((p) => [p.name, p])) };
+  return {
+    k: 'fn', name, tparams,
+    params: params.map((p) => {
+      const type = tsToType(p.type, types);
+      return { ...p, type: type.k === 'jsfn' ? catalogFunction(type.name, type.sigs[0], types) : type };
+    }),
+    ret: () => tsToType(ret, types),
   };
 }
 
@@ -1774,6 +2224,7 @@ export function callableParams(t0) {
   const t = deref(t0);
   switch (t.k) {
     case 'fn': {
+      if (t.overloads?.length) return callableParams(t.overloads[0]);
       if (!t.params) return null;
       const name = t.name ?? 'fn';
       const label = (/** @type {ParamInfo} */ p) => (p.type && !p.label.includes(':') && p.label === p.name ? `${p.rest ? '...' : ''}${p.name}${p.optional && !p.rest ? '?' : ''}: ${show(p.rest && deref(p.type).k === 'list' ? /** @type {any} */ (deref(p.type)).of : p.type)}` : p.label);
@@ -1793,7 +2244,7 @@ export function callableParams(t0) {
       const eng = inferFor(t.a);
       const init = eng.instanceMember({ k: 'instance', sym: t.sym, a: t.a }, 'init', true);
       const it = init ? deref(init.type()) : null;
-      const ps = it && it.k === 'fn' && it.params ? it.params.map((p) => ({ ...p })) : [];
+      const ps = it?.k === 'fn' ? (it.overloads?.[0] ?? it).params ?? [] : [];
       return { label: `${t.sym.name}(${ps.map((p) => p.label).join(', ')})`, params: ps, doc: `*class* ${t.sym.name}` };
     }
     case 'js': {

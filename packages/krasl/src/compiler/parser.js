@@ -102,7 +102,7 @@ export class Parser {
       if (this.eatOp(';')) continue;
       body.push(this.parseStatement());
     }
-    return { type: 'Program', body };
+    return { type: 'Program', body: this.groupOverloads(body) };
   }
 
   parseBlock() {
@@ -115,12 +115,13 @@ export class Parser {
         body.push(this.parseStatement());
       }
       this.advance();
-      return this.node('Block', open, { body });
+      return this.node('Block', open, { body: this.groupOverloads(body) });
     });
   }
 
   parseStatement() {
     const t = this.tok;
+    if (this.isOp('@')) return this.parseDecorated();
     if (t.t === 'kw') {
       switch (t.v) {
         case 'let': case 'var': { const s = this.parseLet(); this.endStmt(); return s; }
@@ -165,6 +166,9 @@ export class Parser {
     }
     if (t.t === 'id' && (t.v === 'type' || t.v === 'interface') && this.peekTypeDecl()) {
       return t.v === 'type' ? this.parseTypeAlias() : this.parseInterface();
+    }
+    if (t.t === 'id' && (t.v === 'enum' || t.v === 'namespace') && this.peekNamedBlock()) {
+      return t.v === 'enum' ? this.parseEnum() : this.parseNamespace();
     }
     if (t.t === 'foreign' && (t.v.mode === 'block' || t.v.mode === 'line')) {
       // statement-level foreign code, unless it's used as the head of an expression (e.g. `py`x` + 1`)
@@ -684,7 +688,7 @@ export class Parser {
     if (this.eatOp('=>')) return { expr: this.parseExpr() };
     if (this.tok.t === 'foreign' && this.tok.v.mode === 'block') {
       const t = this.advance();
-      return { foreign: { lang: t.v.lang, jsx: t.v.jsx, code: t.v.code, line: t.line, line0: t.v.line0 } };
+      return { foreign: { lang: t.v.lang, jsx: t.v.jsx, code: t.v.code, pos: t.s, line: t.line, line0: t.v.line0 } };
     }
     if (this.tok.t === 'id' && LANG_ALIASES[this.tok.v]) {
       throw this.error(`expected '{' after language tag '${this.tok.v}'`);
@@ -694,14 +698,104 @@ export class Parser {
 
   parseFnDecl(isAsync = false) {
     const kw = this.expect('kw', 'fn');
+    const namePos = this.tok.s;
     const name = this.expectIdent('function name');
     const typeParams = this.isOp('[') && !this.tok.nl ? this.parseTypeParams() : null;
     const params = this.parseParams();
     let ret = null;
     if (this.eatOp(':') || this.eatOp('->')) ret = this.parseType();
-    const body = this.parseFnBody();
-    if (body.expr) this.endStmtOpt();
-    return this.node('FnDecl', kw, { name, typeParams, params, body, async: isAsync, ret });
+    const body = ret && this.eatOp(';') ? null : this.parseFnBody();
+    if (body?.expr) this.endStmtOpt();
+    return this.node('FnDecl', kw, { name, namePos, typeParams, params, body, async: isAsync, ret });
+  }
+
+  peekNamedBlock() {
+    const saved = this.save();
+    this.advance();
+    const named = this.tok.t === 'id' && !this.tok.nl;
+    if (named) this.advanceIntoCondition();
+    const result = named && this.isOp('{');
+    this.restore(saved);
+    return result;
+  }
+
+  parseEnum() {
+    const start = this.advanceIntoCondition();
+    const namePos = this.tok.s;
+    const name = this.expectIdent('enum name');
+    const open = this.expectOp('{');
+    const members = [];
+    const names = new Set();
+    let next = 0;
+    while (!this.isOp('}')) {
+      if (this.tok.t === 'eof') throw this.error("unterminated enum (missing '}')", open);
+      const t = this.tok;
+      const member = this.expectIdentOrKw('enum member');
+      if (names.has(member)) throw this.error(`duplicate enum member '${member}'`, t);
+      names.add(member);
+      let value;
+      if (this.eatOp('=')) {
+        const negative = !!this.eatOp('-');
+        if (this.tok.t === 'num') value = (negative ? -1 : 1) * this.advance().v;
+        else if (this.tok.t === 'str' && !negative) value = this.advance().v;
+        else throw this.error('expected an integer or string enum value');
+      } else value = next;
+      if (typeof value !== 'string' && !Number.isSafeInteger(value)) throw this.error('expected a safe integer enum value', t);
+      next = typeof value === 'number' ? value + 1 : NaN;
+      members.push({ name: member, pos: t.s, value });
+      if (!this.eatOp(',') && !this.eatOp(';') && !this.isOp('}') && !this.tok.nl) throw this.error('expected an enum member separator');
+    }
+    this.advance();
+    return this.node('Enum', start, { name, namePos, members });
+  }
+
+  parseNamespace() {
+    const start = this.advanceIntoCondition();
+    const namePos = this.tok.s;
+    const name = this.expectIdent('namespace name');
+    const body = this.parseBlock();
+    return this.node('Namespace', start, { name, namePos, body });
+  }
+
+  parseDecorators() {
+    const decorators = [];
+    while (this.eatOp('@')) {
+      decorators.push(this.parseExpr());
+      if (!this.tok.nl) throw this.error('expected a new line after decorator');
+    }
+    return decorators;
+  }
+
+  parseDecorated() {
+    const decorators = this.parseDecorators();
+    const decl = this.parseStatement();
+    if (!['FnDecl', 'Class'].includes(decl.type) || (decl.type === 'FnDecl' && !decl.body)) {
+      throw this.error('decorators apply to function and class implementations', this.tat(decl));
+    }
+    return { ...decl, decorators: [...decorators, ...decl.decorators ?? []] };
+  }
+
+  // A signature group belongs to the immediately following implementation in the same scope.
+  groupOverloads(decls) {
+    const out = [];
+    for (let i = 0; i < decls.length; i++) {
+      const first = decls[i];
+      if (first.body !== null || (first.type !== 'FnDecl' && first.kind !== 'method' && first.kind !== 'init')) {
+        out.push(first);
+        continue;
+      }
+      const same = (d) => d && d.type === first.type && d.kind === first.kind && d.name === first.name &&
+        d.static === first.static && d.async === first.async && !!d.exported === !!first.exported;
+      const signatures = [first];
+      while (same(decls[i + 1]) && decls[i + 1].body === null) signatures.push(decls[++i]);
+      const implementation = decls[++i];
+      if (!same(implementation) || !implementation.body) {
+        throw this.error(`overloads for '${first.name}' require a following implementation`,
+          { line: first.line, col: first.col });
+      }
+      out.push({ ...implementation, overloads: signatures });
+    }
+    return out;
   }
 
   parseClass() {
@@ -731,7 +825,7 @@ export class Parser {
       }
     });
     this.advance();
-    return this.node('Class', kw, { name, typeParams, superClass, superTypeArgs, implements: implementsTypes, members });
+    return this.node('Class', kw, { name, typeParams, superClass, superTypeArgs, implements: implementsTypes, members: this.groupOverloads(members) });
   }
 
   /**
@@ -750,6 +844,14 @@ export class Parser {
   }
 
   parseClassMember() {
+    if (this.isOp('@')) {
+      const decorators = this.parseDecorators();
+      const member = this.parseClassMember();
+      if (!['method', 'get', 'set'].includes(member.kind) || !member.body) {
+        throw this.error('decorators apply to method and accessor implementations', { line: member.line, col: member.col ?? 1 });
+      }
+      return { ...member, decorators: [...decorators, ...member.decorators ?? []] };
+    }
     const t = this.tok;
     let isStatic = false, isAsync = false;
     if (this.isKw('static')) { isStatic = true; this.advance(); }
@@ -758,13 +860,14 @@ export class Parser {
       const s = this.save();
       const kind = this.advance().v;
       if (this.tok.t === 'id' || this.tok.t === 'kw') {
+        const namePos = this.tok.s;
         const name = this.advance().v;
         let params = [];
         if (this.isOp('(')) params = this.parseParams();
         const ret = this.eatOp(':') || this.eatOp('->') ? this.parseType() : null;
         const body = this.parseFnBody();
         if (body.expr) this.endStmtOpt();
-        return { kind, name, params, body, static: isStatic, line: t.line, ret };
+        return { kind, name, namePos, params, body, static: isStatic, line: t.line, col: t.col, ret };
       }
       this.restore(s);
     }
@@ -775,10 +878,10 @@ export class Parser {
     if (this.isOp('(')) {
       const params = this.parseParams();
       const ret = this.eatOp(':') || this.eatOp('->') ? this.parseType() : null;
-      const body = this.parseFnBody();
-      if (body.expr) this.endStmtOpt();
+      const body = ret && this.eatOp(';') ? null : this.parseFnBody();
+      if (body?.expr) this.endStmtOpt();
       const kind = name === 'init' && !isStatic ? 'init' : 'method';
-      return { kind, name, typeParams, params, body, static: isStatic, async: isAsync, line: nameTok.line, ret };
+      return { kind, name, namePos: nameTok.s, typeParams, params, body, static: isStatic, async: isAsync, line: nameTok.line, col: nameTok.col, ret };
     }
     if (typeParams) throw this.error("expected '(' after the type parameters of a method");
     // field
@@ -1012,6 +1115,8 @@ export class Parser {
     else if (this.isKw('fn')) decl = this.parseFnDecl();
     else if (this.isKw('async')) { this.advance(); decl = this.parseFnDecl(true); }
     else if (this.isKw('class')) decl = this.parseClass();
+    else if (this.is('id', 'enum') && this.peekNamedBlock()) decl = this.parseEnum();
+    else if (this.is('id', 'namespace') && this.peekNamedBlock()) decl = this.parseNamespace();
     else if (this.isOp('{')) {
       this.advance();
       const names = [];
@@ -1155,6 +1260,12 @@ export class Parser {
         }
         const name = this.expectIdentOrKw('property name');
         expr = this.node('Member', t, { object: expr, prop: name });
+      } else if (this.isOp('::') && (!t.nl || this.inParens) && this.explicitCallAhead()) {
+        this.advance();
+        const typeArgs = this.parseTypeArgs();
+        const typeArgRange = { start: t.s, end: this.prevEnd };
+        const optional = !!this.eatOp('?.');
+        expr = this.node('Call', t, { callee: expr, args: this.parseArgs(), typeArgs, typeArgRange, optional });
       } else if (this.isOp('?.')) {
         this.advance();
         if (this.isOp('(')) { const args = this.parseArgs(); expr = this.node('Call', t, { callee: expr, args, optional: true }); }
@@ -1173,6 +1284,23 @@ export class Parser {
       } else break;
     }
     return expr;
+  }
+
+  // A bracketed slice step such as a[lo::[1][0]] still starts with a slice separator.
+  explicitCallAhead() {
+    const saved = this.save();
+    try {
+      this.advance();
+      if (!this.eatOp('[')) return false;
+      let depth = 1;
+      while (depth && this.tok.t !== 'eof') {
+        if (this.isOp('[')) depth++;
+        else if (this.isOp(']')) depth--;
+        this.advance();
+      }
+      this.eatOp('?.');
+      return depth === 0 && this.isOp('(');
+    } finally { this.restore(saved); }
   }
 
   parseIndexOrSlice(object, t) {
@@ -1269,8 +1397,11 @@ export class Parser {
             this.advance();
             let callee = this.parsePrimary();
             while (this.isOp('.')) { this.advance(); callee = this.node('Member', t, { object: callee, prop: this.expectIdentOrKw('name') }); }
-            const args = this.isOp('(') ? this.parseArgs() : [];
-            return this.node('New', t, { callee, args });
+            const marker = this.isOp('::') && this.peekIsOp('[') ? this.advance() : null;
+            const typeArgs = marker ? this.parseTypeArgs() : null;
+            const typeArgRange = marker ? { start: marker.s, end: this.prevEnd } : null;
+            const args = marker || this.isOp('(') ? this.parseArgs() : [];
+            return this.node('New', t, { callee, args, typeArgs, typeArgRange });
           }
         }
         break;

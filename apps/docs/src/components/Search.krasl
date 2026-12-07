@@ -4,7 +4,7 @@
 use js "react" {useState, useEffect, useRef, useMemo, useLayoutEffect}
 use "../lib/search" {search, search_index, terms_of}
 use "./Icons" {SearchIcon}
-use ts "../types.ts" { type HighlightedProps, type Ref, type SearchButtonProps, type SearchDialogProps, type SearchKind, type SearchResult }
+use ts "../types.ts" { type Element, type HighlightedProps, type Ref, type SearchButtonProps, type SearchDialogProps, type SearchKind, type SearchResult }
 
 let KIND_LABELS: dict[SearchKind, str] = {doc: "Docs", example: "Example", playground: "Playground"}
 let MAC: bool = RegExp("Mac|iPhone|iPad").test(navigator.platform ?? "")
@@ -98,7 +98,9 @@ export fn SearchDialog({onClose}: SearchDialogProps) -> Element {
       onClose()
     } elif e.key == "Tab" {
       # trap focus inside the dialog
-      let items = [...dialog.current.querySelectorAll(FOCUSABLE)]
+      let current = dialog.current
+      if current == nil { return }
+      let items = [...current.querySelectorAll(FOCUSABLE)]
       if len(items) > 0 {
         let first = items[0]
         let last = items[-1]

@@ -5,9 +5,10 @@
 // imports it with `use "./file" { name }` or reaches it as `alias.name`. Class members are
 // followed through `self.x` and through receivers whose inferred type is an instance of the class.
 import {
-  type Analysis, type Sym, symbolAt, memberAt, scopeAt, classMembers, enclosingClassAt, resolve, wordAt, inferFor,
+  type Analysis, type Sym, symbolAt, memberAt, scopeAt, classMembers, enclosingClassAt, resolve, wordAt, inferFor, exportedSymbols,
 } from '@krasl/krasl/types';
 import { type Workspace, resolveUseFile, pathToUri, samePath } from './workspace';
+import { qualifierBefore, resolveTypePath } from './type-features';
 
 export interface Doc { uri: string; file: string | null; a: Analysis }
 
@@ -40,7 +41,11 @@ function isSubclassOf(a: Analysis, cls: Sym, base: Sym): boolean {
 }
 
 export class Navigator {
-  constructor(private ws: Workspace, private docFor: (file: string) => Doc | null) {}
+  constructor(
+    private ws: Workspace,
+    private docFor: (file: string) => Doc | null,
+    private docOfAnalysis: (analysis: Analysis) => Doc | null,
+  ) {}
 
   /** Follow a Krasl named import (`use "./x" { name }`) to the exported declaration. */
   followImport(doc: Doc, sym: Sym): { doc: Doc; sym: Sym } | null {
@@ -48,7 +53,7 @@ export class Navigator {
     const file = resolveUseFile(doc.file, 'krasl', sym.use.spec);
     const other = file ? this.docFor(file) : null;
     if (!other) return null;
-    const target = other.a.root.symbols.find((s) => s.name === sym.use!.name && s.exported) ?? other.a.root.symbols.find((s) => s.name === sym.use!.name);
+    const target = exportedSymbols(other.a.root).get(sym.use.name);
     return target ? { doc: other, sym: target } : null;
   }
 
@@ -56,6 +61,12 @@ export class Navigator {
     const a = doc.a;
     const m = memberAt(a, off);
     if (m) {
+      if (m.type) {
+        const target = resolveTypePath(a, [...qualifierBefore(a, m.start), m.name], m.start);
+        if (!target || 'entry' in target || !target.sym) return null;
+        const destination = target.analysis === a ? doc : this.docOfAnalysis(target.analysis);
+        return destination ? { kind: 'sym', doc: destination, sym: target.sym } : null;
+      }
       const inf = inferFor(a);
       const recv = inf.receiverType(m.objStart, m.start);
       if (recv.k === 'instance' || recv.k === 'class') {
@@ -68,8 +79,13 @@ export class Navigator {
       }
       if (recv.k === 'module' && recv.file) {
         const other = this.docFor(recv.file);
-        const sym = other?.a.root.symbols.find((s) => s.name === m.name && s.exported);
+        const sym = other && exportedSymbols(other.a.root).get(m.name);
         if (other && sym) return { kind: 'sym', doc: other, sym };
+      }
+      if (recv.k === 'namespace') {
+        const sym = inf.member(recv, m.name)?.sym;
+        const other = recv.a === a ? doc : this.docOfAnalysis(recv.a);
+        if (sym && other) return { kind: 'sym', doc: other, sym };
       }
       return null;
     }
@@ -87,14 +103,6 @@ export class Navigator {
       }
     }
     return { kind: 'sym', doc, sym };
-  }
-
-  private docOfAnalysis(a: Analysis): Doc | null {
-    for (const f of this.ws.allFiles()) {
-      const d = this.docFor(f);
-      if (d && d.a === a) return d;
-    }
-    return null;
   }
 
   occurrences(t: Target, includeDecl = true): Occurrence[] {
@@ -129,7 +137,24 @@ export class Navigator {
     }
     const { doc, sym } = t;
     if (includeDecl) add(doc, sym.start, sym.end, true, true);
+    if (includeDecl) for (const overload of sym.overloads ?? []) add(doc, overload.start, overload.end, true, true);
     for (const r of doc.a.refsBySym.get(sym) ?? []) add(doc, r.start, r.end, r.write, false);
+    if (sym.kind === 'enumMember' || sym.scope?.owner?.kind === 'namespace') {
+      const docs = [doc, ...this.ws.allFiles().map((f) => this.docFor(f)).filter((d): d is Doc => !!d && d.uri !== doc.uri)];
+      for (const d of docs) {
+        const inf = inferFor(d.a);
+        for (const m of d.a.members) {
+          if (m.name !== sym.name) continue;
+          if (m.type) {
+            const target = resolveTypePath(d.a, [...qualifierBefore(d.a, m.start), m.name], m.start);
+            if (target && 'sym' in target && target.sym === sym) add(d, m.start, m.end, false, false);
+            continue;
+          }
+          const recv = inf.receiverType(m.objStart, m.start);
+          if (recv.k === 'namespace' && inf.member(recv, m.name)?.sym === sym) add(d, m.start, m.end, m.write, false);
+        }
+      }
+    }
     // importers of an exported top-level declaration
     if (doc.file && sym.scope === doc.a.root && sym.exported) {
       for (const f of this.ws.allFiles()) {

@@ -8,10 +8,13 @@ use "./pages/Home" {Home}
 use "./pages/Docs" {Docs}
 use "./pages/Playground" {Playground}
 use "./pages/Examples" {Examples}
-use ts "./types.ts" { type Cleanup, type HeaderProps, type NavItem, type Route, type Theme }
+use ts "./types.ts" { type Cleanup, type Element, type HeaderProps, type NavItem, type Route, type Theme }
 
 fn stored_theme() -> Theme? {
-  try { localStorage.getItem("krasl-theme") } catch e { nil }
+  try {
+    let saved = localStorage.getItem("krasl-theme")
+    if saved == "dark" or saved == "light" { saved } else { nil }
+  } catch e { nil }
 }
 
 fn system_dark() -> bool => matchMedia("(prefers-color-scheme: dark)").matches

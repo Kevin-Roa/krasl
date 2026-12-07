@@ -33,11 +33,13 @@ export fn doc_sections(page: DocPage) -> list[DocSection] {
   let parts: list[list[str]] = [[]]
   let tokens: list[MarkdownToken] = lexer(page.source)
   for tok in tokens {
-    if tok.type == "heading" and tok.depth > 1 {
-      sections.push({page, id: slugify(tok.text), heading: plain(tok.text), depth: tok.depth, text: ""})
+    let depth = tok.depth ?? 0
+    let text = tok.text ?? ""
+    if tok.type == "heading" and depth > 1 {
+      sections.push({page, id: slugify(text), heading: plain(text), depth, text: ""})
       parts.push([])
     } elif tok.type == "code" {
-      parts[-1].push(tok.text)
+      parts[-1].push(text)
     } elif tok.type != "heading" and tok.type != "space" {
       parts[-1].push(plain(tok.raw))
     }

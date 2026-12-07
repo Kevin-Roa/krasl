@@ -46,7 +46,7 @@ export const GENERIC_TYPES = /** @type {Record<string, [number, number]>} */ ({
 });
 
 /** Every type name Krasl knows without a declaration (completion in type positions). */
-export const BUILTIN_TYPE_NAMES = [...Object.keys(PRIMITIVE_TYPES), ...Object.keys(GENERIC_TYPES), 'fn', 'object', 'Function'];
+export const BUILTIN_TYPE_NAMES = [...Object.keys(PRIMITIVE_TYPES), ...Object.keys(GENERIC_TYPES), 'fn', 'object', 'Function', 'JSX.Element'];
 
 /** Parse type annotation text (cached per engine by the caller). @param {string} text @returns {TNode | null} */
 export function parseTypeText(text) {
@@ -178,7 +178,11 @@ function objectType(members, env) {
       if (m.optional) opt.add(m.key);
       if (m.readonly) ro.add(m.key);
     } else if (m.kind === 'method') {
-      fields.set(m.key, fnType({ type: 'TFn', pos: m.pos, typeParams: m.typeParams, params: m.params, ret: m.ret }, env, m.key));
+      const signature = fnType({ type: 'TFn', pos: m.pos, typeParams: m.typeParams, params: m.params, ret: m.ret }, env, m.key);
+      const previous = fields.get(m.key);
+      fields.set(m.key, methods.has(m.key) && previous?.k === 'fn'
+        ? { ...previous, overloads: [...previous.overloads ?? [previous], signature] }
+        : signature);
       methods.add(m.key);
       if (m.optional) opt.add(m.key);
     } else if (m.kind === 'index') {
@@ -197,7 +201,7 @@ function objectType(members, env) {
 
 /**
  * A function type. Its own type parameters get fresh identities.
- * @param {any} n @param {TypeEnv} env @param {string} [name] @returns {Type}
+ * @param {any} n @param {TypeEnv} env @param {string} [name] @returns {import('./index.js').FunctionType}
  */
 function fnType(n, env, name) {
   if (!n.params) return { k: 'fn', params: null, ret: () => UNKNOWN };
@@ -242,7 +246,7 @@ function resolveName(n, env) {
   const a = env.eng.a;
   // values and types are separate namespaces: a variable named `list` does not hide the `list` type
   const sym = resolveType(a, name, at);
-  const isValue = !!sym && ['constant', 'variable', 'function', 'parameter', 'field', 'method', 'property', 'foreign'].includes(sym.kind);
+  const isValue = !!sym && ['constant', 'variable', 'function', 'parameter', 'field', 'method', 'property'].includes(sym.kind);
   if (sym && !isValue) {
     // `User["id"]`, `T["k"]`: brackets after a type that takes no type arguments index it
     if (argNodes?.length === 1 && env.eng.typeParamCount(sym) === 0) {
@@ -263,19 +267,18 @@ function resolveName(n, env) {
 function dottedName(name, args, env, report, at) {
   const [head, ...rest] = name.split('.');
   const sym = resolveType(env.eng.a, head, at);
-  if (!sym) { report(`Cannot find namespace '${head}'`, 'unknown-type'); return { k: 'any', name }; }
-  if (sym.kind === 'import' && sym.use) {
-    if (sym.use.lang !== 'krasl') return { k: 'any', name };
-    const mod = env.eng.moduleOf(sym);
-    if (mod && rest.length === 1) {
-      const target = mod.root.symbols.find((s) => s.name === rest[0] && s.exported);
-      if (target) {
-        const t = env.eng.engineFor(mod).namedType(target, args.length ? args : null, env, report);
-        if (t) return t;
-      }
-      report(`Module '${sym.use.spec}' has no exported type '${rest[0]}'`, 'unknown-type');
-    }
+  if (!sym && name === 'JSX.Element') {
+    if (args.length) report(`Type '${name}' is not generic`, 'type-args');
+    return env.eng.jsxElementType();
   }
+  if (!sym) { report(`Cannot find namespace '${head}'`, 'unknown-type'); return { k: 'any', name }; }
+  const target = env.eng.typeDeclaration(sym, rest);
+  if (target && 'entry' in target) return env.eng.foreignNamedType(target.entry, args.length ? args : null, report);
+  if (target?.sym) {
+    const t = env.eng.engineFor(target.analysis).namedType(target.sym, args.length ? args : null, env, report);
+    if (t) return t;
+  }
+  if (!sym.use || env.eng.typeDeclaration(sym)) report(`Namespace '${head}' has no exported type '${rest.join('.')}'`, 'unknown-type');
   return { k: 'any', name };
 }
 
@@ -389,6 +392,7 @@ function keyofType(t0, env) {
       return union(...keys);
     }
     case 'instance': return union(...env.eng.instanceMemberNames(t).map((k) => lit(k)));
+    case 'namespace': return union(...env.eng.members(t).map((m) => lit(m.name)));
     case 'list': case 'tuple': return INT;
     case 'union': {
       // keys common to every member
@@ -517,7 +521,7 @@ function mappedType(n, env) {
  * @param {(m: string, c: string) => void} report @returns {Type[]} the arguments with defaults filled in
  */
 export function checkTypeArgs(name, tparams, args, eng, report) {
-  const required = tparams.filter((t) => !t.def).length;
+  const required = tparams.findLastIndex((t) => !t.def) + 1;
   if (args.length > tparams.length || args.length < required) {
     report(`Generic type '${name}' requires ${required === tparams.length ? tparams.length : `${required} to ${tparams.length}`} type argument${tparams.length === 1 ? '' : 's'}`, 'type-args');
   }

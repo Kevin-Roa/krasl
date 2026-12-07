@@ -1,4 +1,5 @@
-export function skipJsx(src: string, start: number, scanInterpolation: (start: number) => number): number;
+export function skipJsx(src: string, start: number, scanInterpolation: (start: number) => number,
+  onTag?: (name: string, start: number, end: number) => void): number;
 
 declare const jsx: {
   id: 'jsx';

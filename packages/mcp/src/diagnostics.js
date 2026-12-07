@@ -1,6 +1,5 @@
 // In-process parsing and compilation. These are pure transformations (no user
 // code runs), so they are safe to do inside the server process.
-import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { compile, parse } from '@krasl/krasl/compiler';
 import { checkSource as checkTypes } from '@krasl/krasl/types';
@@ -106,8 +105,8 @@ export function checkSource(source, file = 'main.krasl', options = {}) {
   }
   const mode = options.typeCheck ?? 'basic';
   if (mode === 'off') return { ok: true, diagnostics: [] };
-  // a real file: its `use "./x"` imports are read from disk, so their types are checked too
-  const found = isAbsolute(file) && existsSync(file) ? checkTypesOnDisk(file, { mode, source }) : checkTypes(source, { file, mode });
+  // An absolute file path locates imports even when the supplied source has not been saved yet.
+  const found = isAbsolute(file) ? checkTypesOnDisk(file, { mode, source }) : checkTypes(source, { file, mode });
   /** @type {Diagnostic[]} */
   const diagnostics = found
     .filter((d) => d.severity === 'error' || d.severity === 'warning')

@@ -21,15 +21,16 @@ import {
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { compileAsync } from '@krasl/krasl/compiler';
+import { createNodeHost } from '@krasl/krasl/types/node';
 import { KEYWORDS } from 'krasl-lexer';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
-  type Analysis, type Sym, type SymKind, analyze, offsetAt, positionAt, visibleSymbols, resolve,
-  regionAt, inString, inComment, wordAt, callContext, tokenAt, tokenIndexBefore, chainStartIn,
+  type Analysis, type Sym, type SymKind, analyze, offsetAt, positionAt, visibleSymbols, resolve, resolveType, exportedSymbols,
+  regionAt, inString, inComment, wordAt, callContext, tokenAt, tokenIndexBefore, chainStartIn, scopeAt,
   symbolAt, BUILTINS, KEYWORD_DOCS, TYPE_KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc, type BuiltinDoc,
-  type Type, inferFor, setInferHost, show, showExpanded, callableParams, jsGlobalType, type MemberInfo,
-  jsGlobal, jsGlobalNames, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES,
+  type Type, inferFor, setInferHost, show, showExpanded, callableParams, jsGlobalType, type MemberInfo, deref, nonNil, parts,
+  jsGlobal, jsGlobalNames, jsType, jsTypeNames, jsxTagAt, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES, type TypeDeclaration,
 } from '@krasl/krasl/types';
 import { buildEmbeddedDocument } from './embedded';
 import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo, WorkspaceTrustNotification } from '../shared/protocol';
@@ -43,6 +44,7 @@ import {
   undefinedRefAt, calleeType, typeImportFix, type Action,
 } from './checks';
 import { SNIPPETS } from './snippets';
+import { inTypePosition, isLocalType, isTypeDeclaration, qualifierBefore, resolveTypePath, typeDefinitions, typeReference, foreignDeclarationKind } from './type-features';
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
@@ -84,6 +86,7 @@ function mergeSettings(s: Partial<Settings> | undefined): Settings {
 
 const cache = new Map<string, { version: number; analysis: Analysis }>();
 const analysisFile = new WeakMap<Analysis, string>();
+const foreignTypeHost = createNodeHost();
 const ws = new Workspace();
 const languagePlugins = new ProjectLanguagePlugins();
 let trusted = false;
@@ -125,18 +128,49 @@ function docForFile(file: string): Doc | null {
 }
 
 ws.openAnalysis = (file) => { const d = openDocForFile(file); return d ? analysisFor(d) : null; };
-const nav = new Navigator(ws, docForFile);
+const nav = new Navigator(ws, docForFile, (a) => {
+  const file = analysisFile.get(a);
+  return file ? docForFile(file) : null;
+});
 
 setInferHost({
+  foreignModule(a, lang, spec) {
+    const file = analysisFile.get(a);
+    if (!file) return null;
+    foreignTypeHost.register(a, file);
+    return foreignTypeHost.foreignModule?.(a, lang, spec) ?? null;
+  },
+  foreignDeclarations(a, region) {
+    const file = analysisFile.get(a);
+    if (file) foreignTypeHost.register(a, file);
+    return foreignTypeHost.foreignDeclarations?.(a, region) ?? null;
+  },
+  jsxRuntimeType(a) {
+    const file = analysisFile.get(a);
+    const source = file && languagePlugins.current(file)?.options?.jsxImportSource;
+    if (!file || !source || source === 'react') return null;
+    foreignTypeHost.register(a, file);
+    return foreignTypeHost.jsxRuntimeType?.(a, source) ?? null;
+  },
   followImport(a, sym) {
     const file = analysisFile.get(a) ?? null;
-    if (!sym.use || sym.use.lang !== 'krasl') return null;
+    if (!sym.use) return null;
+    if (sym.use.lang !== 'krasl') {
+      if (!file) return null;
+      foreignTypeHost.register(a, file);
+      const target = foreignTypeHost.followImport(a, sym);
+      if (!target) return null;
+      const d = docForFile(target.file);
+      if (!d) return null;
+      const s = sym.use.name === null ? null : exportedSymbols(d.a.root).get(sym.use.name);
+      return s === undefined ? null : { analysis: d.a, sym: s, file: target.file };
+    }
     const target = resolveUseFile(file, 'krasl', sym.use.spec);
     if (!target) return null;
     const d = docForFile(target);
     if (!d) return null;
     if (sym.use.name === null) return { analysis: d.a, sym: null, file: target };
-    const s = d.a.root.symbols.find((x) => x.name === sym.use!.name && x.exported) ?? d.a.root.symbols.find((x) => x.name === sym.use!.name);
+    const s = exportedSymbols(d.a.root).get(sym.use.name);
     return s ? { analysis: d.a, sym: s, file: target } : null;
   },
 });
@@ -157,17 +191,20 @@ const COMPLETION_KIND: Record<SymKind, CompletionItemKind> = {
   method: CompletionItemKind.Method, field: CompletionItemKind.Field, property: CompletionItemKind.Property,
   parameter: CompletionItemKind.Variable, import: CompletionItemKind.Module, foreign: CompletionItemKind.Variable,
   type: CompletionItemKind.Struct, interface: CompletionItemKind.Interface, typeParam: CompletionItemKind.TypeParameter,
+  namespace: CompletionItemKind.Module, enum: CompletionItemKind.Enum, enumMember: CompletionItemKind.EnumMember,
 };
 const SYMBOL_KIND: Record<SymKind, SymbolKind> = {
   variable: SymbolKind.Variable, constant: SymbolKind.Constant, function: SymbolKind.Function,
   class: SymbolKind.Class, method: SymbolKind.Method, field: SymbolKind.Field, property: SymbolKind.Property,
   parameter: SymbolKind.Variable, import: SymbolKind.Module, foreign: SymbolKind.Variable,
   type: SymbolKind.Struct, interface: SymbolKind.Interface, typeParam: SymbolKind.TypeParameter,
+  namespace: SymbolKind.Namespace, enum: SymbolKind.Enum, enumMember: SymbolKind.EnumMember,
 };
 const KIND_LABEL: Record<SymKind, string> = {
   variable: 'variable', constant: 'constant', function: 'function', class: 'class', method: 'method',
   field: 'field', property: 'property', parameter: 'parameter', import: 'import', foreign: 'foreign name',
   type: 'type alias', interface: 'interface', typeParam: 'type parameter',
+  namespace: 'namespace', enum: 'enum', enumMember: 'enum member',
 };
 const LANG_NAMES: Record<string, string> = { py: 'Python', r: 'R', lua: 'Lua', js: 'JavaScript', ts: 'TypeScript', krasl: 'Krasl' };
 
@@ -196,7 +233,7 @@ function declLabel(a: Analysis, sym: Sym, at?: number): string {
       // the expansion of the alias
       const tps = sym.typeParams?.length ? `[${sym.typeParams.map((t) => t.name).join(', ')}]` : '';
       let body = '';
-      try { body = showExpanded(inf.declType(sym, null, () => {})); } catch { body = ''; }
+      try { const type = inf.typeOfDeclaration({ analysis: a, sym }); if (type) body = showExpanded(type); } catch { body = ''; }
       return `type ${sym.name}${tps} = ${body && body !== 'unknown' ? body : sym.detail.replace(/^.*?=\s*/, '')}`;
     }
     case 'interface': {
@@ -208,6 +245,7 @@ function declLabel(a: Analysis, sym: Sym, at?: number): string {
     case 'property': return `(property) ${owner ? owner.name + '.' : ''}${sym.name}: ${show(inf.returnType(sym))}`;
     case 'function': case 'method': {
       if (sym.memberOf) return `(method) ${sym.detail}`;
+      if (sym.overloads?.length) return sym.overloads.map((s) => s.detail).join('\n');
       if (sym.annotation) return sym.detail;
       let ret = 'unknown';
       try { ret = show(inf.returnType(sym)); } catch { /* keep unknown */ }
@@ -223,7 +261,22 @@ function symMarkdown(a: Analysis, sym: Sym, where = '', at?: number): string {
   let info = `*${KIND_LABEL[sym.kind]}*`;
   if (sym.kind === 'foreign') info += ` defined in embedded ${LANG_NAMES[sym.lang ?? 'py'] ?? sym.lang} code`;
   info += ` — line ${lineOf(a, sym)}${where}`;
-  return '```krasl\n' + declLabel(a, sym, at) + '\n```\n\n' + info;
+  const inf = inferFor(a);
+  const type = isLocalType(sym) ? inf.typeOfDeclaration({ analysis: a, sym })
+    : at === undefined ? inf.typeOfSym(sym) : inf.identType(sym.name, at);
+  return codeBlock(declLabel(a, sym, at)) + expansion(type, sym.kind === 'type') + '\n\n' + info;
+}
+
+function codeBlock(text: string): string {
+  return '```krasl\n' + text + '\n```';
+}
+
+function expansion(type: Type | null, topLevelShown = false): string {
+  if (!type) return '';
+  const expanded = showExpanded(type, true);
+  if (expanded === (topLevelShown ? showExpanded(type) : show(type))) return '';
+  const text = expanded.length > 1200 ? expanded.slice(0, 1200) + '…' : expanded;
+  return '\n\n**Expanded type**\n\n' + codeBlock(text);
 }
 
 function builtinMarkdown(b: BuiltinDoc): string {
@@ -231,10 +284,11 @@ function builtinMarkdown(b: BuiltinDoc): string {
 }
 
 function memberMarkdown(m: MemberInfo, where?: string): string {
-  let ty = '';
-  try { ty = show(m.type()); } catch { ty = ''; }
+  let type = null as Type | null;
+  try { type = m.type(); } catch { /* keep the declared signature */ }
+  const ty = type ? show(type) : '';
   const head = m.kind === 'field' || m.kind === 'property' ? `(${m.kind}) ${m.name}: ${ty}` : (m.sym && m.a ? declLabel(m.a, m.sym) : m.detail);
-  return '```krasl\n' + head + '\n```' + (m.doc ? `\n\n${m.doc}` : '') + (where ? `\n\n${where}` : '');
+  return codeBlock(head) + expansion(type) + (m.doc ? `\n\n${m.doc}` : '') + (where ? `\n\n${where}` : '');
 }
 
 function jsGlobalMarkdown(name: string): string | null {
@@ -278,9 +332,10 @@ connection.onInitialize((params: InitializeParams): InitializeResult => {
   return {
     capabilities: {
       textDocumentSync: TextDocumentSyncKind.Incremental,
-      completionProvider: { triggerCharacters: ['.', '"', '/'], resolveProvider: false },
+      completionProvider: { triggerCharacters: ['.', '"', '/', ':', '[', '>', '=', '|', '&', '{', ','], resolveProvider: false },
       hoverProvider: true,
       definitionProvider: true,
+      typeDefinitionProvider: true,
       referencesProvider: true,
       documentHighlightProvider: true,
       renameProvider: { prepareProvider: true },
@@ -334,6 +389,7 @@ connection.onDidChangeConfiguration(async (change) => {
   try { connection.languages.inlayHint.refresh(); } catch { /* optional */ }
 });
 connection.onDidChangeWatchedFiles((e) => {
+  foreignTypeHost.invalidateTypeScript?.();
   let configChanged = false;
   for (const c of e.changes) {
     const p = uriToPath(c.uri);
@@ -531,17 +587,45 @@ connection.onCompletion(async (params) => {
       for (const p of region.fn?.params ?? []) items.push({ label: p, kind: CompletionItemKind.Variable, detail: '(krasl parameter)', sortText: '~' + p, documentation: md('') });
       return items;
     }
-    if (inString(a, off)) return [];
+    const bindings = bindingCompletions(a, off);
+    if (bindings) return bindings;
+    if (params.context?.triggerCharacter === '{' || params.context?.triggerCharacter === ',' || inString(a, off)) return [];
 
     const w = wordAt(a, off);
     const wordStart = w && w.start < off ? w.start : off;
+    const inf = inferFor(a);
+    const imports = a.importLists.find((clause) => clause.start <= off && off <= clause.end);
+    if (imports) {
+      const target = inf.typeDeclaration(imports.module);
+      if (!target) return [];
+      const segment = a.src.slice(imports.start, wordStart).split(',').at(-1) ?? '';
+      if (/\bas\s*$/.test(segment)) return [];
+      const typeOnly = /^\s*type\s+/.test(segment);
+      const entries: CompletionItem[] = [];
+      for (const [name, exported] of inf.typeMembers(target)) {
+        if (typeOnly && !isTypeDeclaration(exported)) continue;
+        const item = typeItem(name, exported);
+        if (!typeOnly && pureType(exported)) item.insertText = `type ${name}`;
+        entries.push(item);
+      }
+      return entries;
+    }
+    if (inTypePosition(a, wordStart)) {
+      const parts = qualifierBefore(a, wordStart);
+      if (!parts.length) return typeCompletions(a, off, wordStart);
+      const namespace = resolveTypePath(a, parts, wordStart);
+      if (!namespace && parts.length === 1 && parts[0] === 'JSX' && !resolveType(a, 'JSX', wordStart)) {
+        return [{ label: 'Element', kind: CompletionItemKind.Interface, detail: 'JSX.Element' }];
+      }
+      if (!namespace) return [];
+      return [...inf.typeMembers(namespace)].filter(([, target]) => isTypeDeclaration(target))
+        .map(([name, target]) => typeItem(name, target));
+    }
     const recv = receiverBefore(a, wordStart);
     if (recv) {
       const members = membersAt(a, recv.objStart, wordStart);
       return { isIncomplete: false, items: members.map((m, k) => memberItem(m, m.sym ? '0' : k < 0 ? '1' : '1')) };
     }
-
-    if (inTypePosition(a, wordStart)) return typeCompletions(a, off, w && w.start < off ? w.start : -1);
 
     const items: CompletionItem[] = [];
     if (/^\s*use\s+\w*$/.test(lineText)) {
@@ -551,6 +635,7 @@ connection.onCompletion(async (params) => {
     const seen = new Set<string>();
     for (const s of visibleSymbols(a, off)) {
       if (w && s.start === w.start) continue; // the name being typed
+      if (s.kind === 'type' || s.kind === 'interface' || s.kind === 'typeParam' || s.use?.typeOnly) continue;
       seen.add(s.name);
       items.push(symbolItem(a, s, s.kind === 'parameter' ? '0' : '1'));
     }
@@ -601,53 +686,66 @@ connection.onCompletion(async (params) => {
   }
 });
 
-/** Is `off` where a type is written (`let x: |`, `-> |`, `as |`, inside an annotation)? */
-function inTypePosition(a: Analysis, off: number): boolean {
-  if (a.annotations.some(([s, e]) => s <= off && off <= e)) return true;
-  const k = tokenIndexBefore(a, off);
-  const prev = a.tokens[k];
-  if (!prev) return false;
-  if (prev.t === 'op' && prev.v === '->') return true;
-  if ((prev.t === 'kw' && prev.v === 'as' && !/^\s*(use|export)\b/.test(a.src.slice(a.lineStarts[positionAt(a, off).line], off))) ||
-    (prev.t === 'id' && (prev.v === 'satisfies' || prev.v === 'implements'))) return true;
-  if (prev.t === 'op' && prev.v === ':') {
-    // `let x:` / `fn f(a:` / `, b:` inside parentheses / a class field `name:`
-    const name = a.tokens[k - 1], before = a.tokens[k - 2];
-    if (!name || name.t !== 'id') return false;
-    if (before && before.t === 'kw' && (before.v === 'let' || before.v === 'var')) return true;
-    if (before && before.t === 'op' && (before.v === '(' || before.v === ',' || before.v === '[')) {
-      // the innermost open bracket must be a paren or bracket (not a dict literal)
-      let depth = 0;
-      for (let j = k - 1; j >= 0; j--) {
-        const t = a.tokens[j];
-        if (t.t !== 'op') continue;
-        if (t.v === ')' || t.v === ']' || t.v === '}') depth++;
-        else if (t.v === '(' || t.v === '[' || t.v === '{') { if (depth === 0) return t.v !== '{'; depth--; }
-      }
-      return false;
-    }
-    const cls = a.symbols.find((s) => s.kind === 'class' && s.body && s.body.start <= off && off <= s.body.end);
-    return !!cls && !!name.nl;
+/** Complete keys in an object binding, including empty and partially typed patterns. */
+function bindingCompletions(a: Analysis, off: number): CompletionItem[] | null {
+  for (const pattern of a.objectBindings) {
+    const slot = pattern.slots.find(({ start, end }) => start <= off && off <= end);
+    if (!slot) continue;
+    const inf = inferFor(a);
+    let type = inf.bindingInput(pattern.input, pattern.path[0]);
+    for (const step of pattern.path) type = inf.bindingType(type, step);
+    const source = nonNil(type);
+    const choices = parts(source);
+    const members = new Map(choices.flatMap((part) => inf.members(part)).map((member) => [member.name, member]));
+    if (!members.size) return null;
+    const separate = !!slot.key && positionAt(a, off).line < positionAt(a, slot.key.start).line;
+    const used = new Set(pattern.slots.filter((other) => separate || other !== slot).flatMap((other) => other.key ? [other.key.name] : []));
+    const keyRange = slot.key && !separate ? range(a, Math.min(off, slot.key.start), slot.key.end) : range(a, off, off);
+    return [...members.values()].filter((member) => !used.has(member.name)).map((member) => {
+      const { name } = member;
+      const identifier = /^[A-Za-z_$][\w$]*$/.test(name);
+      const property = identifier ? name : JSON.stringify(name);
+      const needsAlias = (separate || !slot.aliased) && (!identifier || KEYWORDS.has(name));
+      const sanitized = name.replace(/[^\w$]/g, '_');
+      const alias = /^[A-Za-z_$][\w$]*$/.test(sanitized) && !KEYWORDS.has(sanitized) ? sanitized : 'value';
+      const binding = needsAlias ? `${property}: ${alias}` : property;
+      const item = memberItem(member, '0');
+      if (choices.length > 1) item.detail = `${name}: ${show(inf.bindingType(source, name))}`;
+      return { ...item, textEdit: { range: keyRange, newText: separate ? binding + ', ' : binding } };
+    });
   }
-  return false;
+  return null;
+}
+
+function pureType(target: TypeDeclaration): boolean {
+  const kind = 'entry' in target ? foreignDeclarationKind(target.entry) : target.sym?.kind;
+  return kind === 'type' || kind === 'interface';
+}
+
+function typeItem(name: string, target: TypeDeclaration): CompletionItem {
+  if ('entry' in target) {
+    const kind = foreignDeclarationKind(target.entry);
+    const doc = target.entry.documentation?.();
+    const language = LANG_NAMES[target.entry.language ?? 'ts'] ?? target.entry.language;
+    return { label: name, kind: COMPLETION_KIND[kind === 'value' ? 'variable' : kind], detail: `${language} ${KIND_LABEL[kind === 'value' ? 'variable' : kind]}`, documentation: doc ? md(doc) : undefined, sortText: '0' + name };
+  }
+  return target.sym ? { ...symbolItem(target.analysis, target.sym, '0'), label: name, sortText: '0' + name }
+    : { label: name, kind: CompletionItemKind.Module, sortText: '0' + name };
 }
 
 /** Types visible at `off`: declarations, the builtin types, and JavaScript classes. */
 function typeCompletions(a: Analysis, off: number, wordStart: number): CompletionItem[] {
   const items: CompletionItem[] = [];
   const seen = new Set<string>();
-  for (const s of visibleSymbols(a, off)) {
-    if (s.start === wordStart) continue;
-    if (!['class', 'type', 'interface', 'typeParam', 'import'].includes(s.kind)) continue;
-    if (s.kind === 'import' && s.use && s.use.lang !== 'krasl' && s.use.name !== null) continue;
-    seen.add(s.name);
-    items.push(symbolItem(a, s, '0'));
-  }
-  // types declared later in the module (types are hoisted)
-  for (const s of a.root.symbols) {
-    if (seen.has(s.name) || !['class', 'type', 'interface'].includes(s.kind)) continue;
-    seen.add(s.name);
-    items.push(symbolItem(a, s, '0'));
+  const inf = inferFor(a);
+  for (let scope: Analysis['root'] | null = scopeAt(a, off); scope; scope = scope.parent) {
+    for (const s of scope.symbols) {
+      if (s.start === wordStart || seen.has(s.name) || (!isLocalType(s) && !s.use && !s.foreignRegion)) continue;
+      const target = inf.typeDeclaration(s);
+      if (target ? !isTypeDeclaration(target) : !s.use?.typeOnly) continue;
+      seen.add(s.name);
+      items.push(target ? typeItem(s.name, target) : symbolItem(a, s, '0'));
+    }
   }
   for (const name of BUILTIN_TYPE_NAMES) {
     if (seen.has(name)) continue;
@@ -656,11 +754,10 @@ function typeCompletions(a: Analysis, off: number, wordStart: number): Completio
   }
   for (const kw of ['keyof', 'typeof', 'readonly']) items.push({ label: kw, kind: CompletionItemKind.Keyword, sortText: '3' + kw });
   if (settings.completion.jsGlobals) {
-    for (const name of jsGlobalNames()) {
-      if (seen.has(name) || !/^[A-Z]/.test(name) || name.includes('$')) continue;
-      const g = jsGlobal(name)!;
-      if (g.f) continue;
-      items.push({ label: name, kind: CompletionItemKind.Class, detail: `${g.o === 'dom' ? 'browser' : g.o === 'node' ? 'Node.js' : 'JS'} type`, documentation: g.d ? md(g.d) : undefined, sortText: '6' + name });
+    for (const name of jsTypeNames()) {
+      if (seen.has(name) || !/^[A-Z]/.test(name) || /[.$]/.test(name) || name.endsWith('Constructor')) continue;
+      const g = jsGlobal(name);
+      items.push({ label: name, kind: CompletionItemKind.Class, detail: `${g?.o === 'dom' ? 'browser' : g?.o === 'node' ? 'Node.js' : 'JS'} type`, documentation: g?.d ? md(g.d) : undefined, sortText: '6' + name });
     }
   }
   return items;
@@ -678,7 +775,7 @@ function useHover(doc: Doc, sym: Sym): string {
     lines.push(`Imports from the Krasl module ${file ? `\`${path.relative(path.dirname(doc.file ?? ''), file)}\`` : `"${u.spec}" (not found)`}: ${binds}.`);
     if (file) {
       const other = docForFile(file);
-      const exps = other?.a.root.symbols.filter((s) => s.exported).map((s) => s.name) ?? [];
+      const exps = other ? [...exportedSymbols(other.a.root).keys()] : [];
       if (exps.length) lines.push(`Exports: ${exps.map((x) => `\`${x}\``).join(', ')}`);
     }
   } else {
@@ -703,6 +800,41 @@ function useHover(doc: Doc, sym: Sym): string {
   return lines.join('\n\n');
 }
 
+function declarationMarkdown(target: TypeDeclaration, name: string, type?: Type | null): string {
+  if ('entry' in target) {
+    const { entry } = target;
+    const kind = foreignDeclarationKind(entry);
+    const declared = entry.type();
+    const params = declared?.tparams.length && !name.includes('[') ? `[${declared.tparams.map((p) => p.name).join(', ')}]` : '';
+    const value = type ?? declared?.type ?? entry.value();
+    const shown = value ? showExpanded(value, true) : '';
+    const label = kind === 'value' ? name : `${kind} ${name}${params}`;
+    const header = shown ? `${label}${kind === 'value' ? ': ' : ' = '}${shown.length > 1200 ? shown.slice(0, 1200) + '…' : shown}` : label;
+    const doc = entry.documentation?.();
+    const file = entry.definition?.()?.file;
+    const language = LANG_NAMES[entry.language ?? 'ts'] ?? entry.language;
+    return codeBlock(header) + (doc ? '\n\n' + doc : '') + (file ? `\n\n*${language} · ${path.basename(file)}*` : '');
+  }
+  if (!target.sym) return codeBlock(`module ${name}`);
+  const { sym, analysis } = target;
+  const where = analysisFile.get(analysis);
+  if (type && name.includes('[') && !['any', 'unknown'].includes(type.k)) {
+    return codeBlock(`type ${name} = ${showExpanded(type, true)}`) + `\n\n*${KIND_LABEL[sym.kind]}* — line ${lineOf(analysis, sym)}${where ? ` of ${path.basename(where)}` : ''}`;
+  }
+  return symMarkdown(analysis, sym, where ? ` of ${path.basename(where)}` : '');
+}
+
+function declarationLocation(doc: Doc, target: TypeDeclaration): Location | null {
+  if ('entry' in target) {
+    const definition = target.entry.definition?.();
+    return definition ? { uri: pathToUri(definition.file), range: { start: definition.start, end: definition.end } } : null;
+  }
+  const file = analysisFile.get(target.analysis);
+  const uri = target.analysis === doc.a ? doc.uri : file ? pathToUri(file) : null;
+  if (!uri) return null;
+  return { uri, range: target.sym ? range(target.analysis, target.sym.start, target.sym.end) : range(target.analysis, 0, 0) };
+}
+
 connection.onHover(async (params): Promise<Hover | null> => {
   const td = documents.get(params.textDocument.uri);
   if (!td) return null;
@@ -723,11 +855,33 @@ connection.onHover(async (params): Promise<Hover | null> => {
     // `use` specs
     const useSym = a.symbols.find((s) => s.use && s.use.specStart <= off && off <= s.use.specEnd);
     if (useSym) return { contents: md(useHover(doc, useSym)), range: range(a, useSym.use!.specStart, useSym.use!.specEnd) };
+    const region = regionAt(a, off);
+    if (region?.jsx) {
+      const tag = jsxTagAt(a.src.slice(region.start, region.end), off - region.start);
+      if (tag) {
+        const intrinsic = tag.intrinsic
+          ? jsType('HTMLElementTagNameMap')?.m?.[tag.name]?.t ?? jsType('SVGElementTagNameMap')?.m?.[tag.name]?.t
+          : undefined;
+        const component = !tag.intrinsic ? inferFor(a).valueTypeAt(tag.name, off) : null;
+        const detail = intrinsic ? `\n\n*Intrinsic tag for \`${intrinsic}\`*`
+          : component && !['any', 'unknown'].includes(component.k) ? '\n\n' + codeBlock(`${tag.name}: ${show(component)}`) : '';
+        const type = inferFor(a).jsxElementType();
+        return { contents: md(codeBlock(`<${tag.name}>: ${show(type)}`) + detail), range: range(a, region.start + tag.start, region.start + tag.end) };
+      }
+    }
     if (inString(a, off)) return null;
     const w = wordAt(a, off);
     if (!w) return null;
     const r = range(a, w.start, w.end);
     const hover = (value: string): Hover => ({ contents: md(value), range: r });
+    if (!region && inTypePosition(a, w.start)) {
+      const ref = typeReference(a, w);
+      if (ref?.target && isTypeDeclaration(ref.target)) return hover(declarationMarkdown(ref.target, ref.written, ref.type));
+      if (ref?.type && !['any', 'unknown'].includes(ref.type.k) && !TYPE_KEYWORD_DOCS[w.word]) {
+        const expanded = showExpanded(ref.type, true);
+        return hover(codeBlock(expanded === ref.written ? expanded : `${ref.written} = ${expanded}`));
+      }
+    }
 
     const recv = receiverBefore(a, w.start);
     if (recv) {
@@ -736,13 +890,16 @@ connection.onHover(async (params): Promise<Hover | null> => {
       const where = m.sym && m.a && m.a !== a ? `*defined in ${path.basename(analysisFile.get(m.a) ?? '')}*` : m.sym && m.a ? `*${KIND_LABEL[m.sym.kind]}* — line ${lineOf(m.a, m.sym)}` : undefined;
       return hover(memberMarkdown(m, where));
     }
-    const region = regionAt(a, off);
     const hit = symbolAt(a, off);
     const sym = hit?.sym ?? resolve(a, w.word, region ? region.tokStart : off);
     if (sym && (!region || hit)) {
       if (sym.use && sym.use.lang === 'krasl' && sym.use.name !== null) {
         const f = nav.followImport(doc, sym);
         if (f) return hover(symMarkdown(f.doc.a, f.sym, ` of ${path.basename(f.doc.file ?? f.doc.uri)}`) + '\n\n```krasl\n' + sym.detail + '\n```');
+      }
+      if ((sym.use && sym.use.lang !== 'krasl' && sym.use.name !== null) || sym.foreignRegion) {
+        const target = inferFor(a).typeDeclaration(sym);
+        if (target) return hover(declarationMarkdown(target, sym.name));
       }
       return hover(symMarkdown(a, sym, '', hit?.ref && !hit.ref.type ? hit.ref.start : undefined));
     }
@@ -783,6 +940,21 @@ connection.onDefinition((params): Location | Location[] | null => {
     if (inString(a, off)) return null;
     const w = wordAt(a, off);
     if (!w) return null;
+    if (!regionAt(a, off) && inTypePosition(a, w.start)) {
+      const type = typeReference(a, w)?.target;
+      if (type) {
+        const location = declarationLocation(doc, type);
+        if (location) return location;
+      }
+    }
+    const importSym = symbolAt(a, off)?.sym;
+    if (importSym && ((importSym.use && importSym.use.lang !== 'krasl' && importSym.use.name !== null) || importSym.foreignRegion)) {
+      const target = inferFor(a).typeDeclaration(importSym);
+      if (target) {
+        const location = declarationLocation(doc, target);
+        if (location) return location;
+      }
+    }
     const recv = receiverBefore(a, w.start);
     if (recv) {
       const m = membersAt(a, recv.objStart, w.start).find((x) => x.name === w.word);
@@ -802,6 +974,39 @@ connection.onDefinition((params): Location | Location[] | null => {
   } catch (e) {
     connection.console.error(`krasl: definition failed: ${(e as Error).stack ?? e}`);
     return null;
+  }
+});
+
+connection.onTypeDefinition((params): Location[] => {
+  const td = documents.get(params.textDocument.uri);
+  if (!td) return [];
+  try {
+    const doc = docOf(td);
+    const a = doc.a;
+    const off = offsetAt(a, params.position.line, params.position.character);
+    const w = wordAt(a, off);
+    if (!w || inString(a, off) || inComment(a, off)) return [];
+    const inf = inferFor(a);
+    const declaration = inTypePosition(a, w.start) ? typeReference(a, w)?.target : null;
+    if (declaration) {
+      const location = declarationLocation(doc, declaration);
+      if (location) return [location];
+    }
+    const recv = receiverBefore(a, w.start);
+    const sym = recv ? null : symbolAt(a, off)?.sym;
+    const named = sym && (isLocalType(sym) || sym.use?.typeOnly) ? inf.typeDeclaration(sym) : null;
+    const member = recv ? inf.member(inf.receiverType(recv.objStart, w.start), w.word) : null;
+    const type = member?.type() ?? (sym && inf.typeOfSym(sym));
+    const targets = named ? [named] : type ? typeDefinitions(type) : [];
+    const locations = new Map<string, Location>();
+    for (const target of targets) {
+      const location = declarationLocation(doc, target);
+      if (location) locations.set(JSON.stringify(location), location);
+    }
+    return [...locations.values()];
+  } catch (e) {
+    connection.console.error(`krasl: type definition failed: ${(e as Error).stack ?? e}`);
+    return [];
   }
 });
 
@@ -873,8 +1078,8 @@ function toDocumentSymbol(a: Analysis, s: Sym): DocumentSymbol {
   const declStart = Math.min(s.declStart, s.start);
   const declEnd = Math.max(s.declEnd, s.end);
   const children: DocumentSymbol[] = [];
-  for (const c of s.children) children.push(toDocumentSymbol(a, c));
-  if (s.body) children.push(...outline(a, s.body, false));
+  for (const c of s.children) if (!c.overloadSignature) children.push(toDocumentSymbol(a, c));
+  if (s.body) children.push(...outline(a, s.body, s.kind === 'namespace'));
   children.sort((x, y) => x.range.start.line - y.range.start.line || x.range.start.character - y.range.start.character);
   let detail: string | undefined;
   try {
@@ -891,7 +1096,7 @@ function toDocumentSymbol(a: Analysis, s: Sym): DocumentSymbol {
 function outline(a: Analysis, scope: Analysis['root'], top: boolean): DocumentSymbol[] {
   const out: DocumentSymbol[] = [];
   for (const s of scope.symbols) {
-    if (s.kind === 'parameter') continue;
+    if (s.kind === 'parameter' || s.overloadSignature) continue;
     if (!top && s.kind !== 'function' && s.kind !== 'class') continue;
     out.push(toDocumentSymbol(a, s));
   }
@@ -957,7 +1162,24 @@ connection.onSignatureHelp((params): SignatureHelp | null => {
     let t: Type | null = null;
     try { t = calleeType(a, call); } catch { t = null; }
     if (!t) return null;
-    const sig = callableParams(t);
+    t = deref(t);
+    const inf = inferFor(a);
+    const fn = t.k === 'fn' ? t : inf.constructorSignature(t);
+    const exposed = fn?.overloads;
+    let selected = 0;
+    if (fn && exposed?.length) {
+      const args: Type[] = [];
+      const named = new Map<string, Type>();
+      for (const arg of call.args) {
+        const start = arg.name ? a.src.indexOf('=', arg.start) + 1 : arg.start;
+        const value = inf.typeAt({ start, end: arg.end });
+        if (arg.name) named.set(arg.name, value);
+        else args.push(value);
+      }
+      const best = inf.selectOverload(fn, args, named, inf.typeArgsAt(call.typeArgs));
+      if (best) selected = Math.max(0, exposed.indexOf(best));
+    }
+    const sig = callableParams(exposed?.[selected] ?? t);
     if (!sig) return null;
     let info = signatureInfo(sig.label, sig.params, sig.doc);
     let active = ctx.activeParameter;
@@ -965,13 +1187,17 @@ connection.onSignatureHelp((params): SignatureHelp | null => {
     const restAt = sig.params.findIndex((p) => p.rest);
     if (restAt >= 0 && active > restAt && !ctx.namedArg) active = restAt;
     if (sig.params.length) active = Math.min(active, sig.params.length - 1);
-    if (t.k === 'fn' && t.sym && t.a) {
+    if (!exposed && t.k === 'fn' && t.sym && t.a) {
       const loc = `*${KIND_LABEL[t.sym.kind]}* — line ${lineOf(t.a, t.sym)}`;
       let ret = '';
       try { ret = show(t.ret()); } catch { ret = ''; }
       info = signatureInfo(`${sig.label}${ret && ret !== 'unknown' ? ` -> ${ret}` : ''}`, sig.params, loc);
     }
-    return { signatures: [info], activeSignature: 0, activeParameter: active };
+    const signatures = exposed?.map((overload) => {
+      const signature = callableParams(overload);
+      return signature ? signatureInfo(`${signature.label} -> ${show(overload.ret())}`, signature.params, signature.doc) : info;
+    }) ?? [info];
+    return { signatures, activeSignature: selected, activeParameter: active };
   } catch (e) {
     connection.console.error(`krasl: signatureHelp failed: ${(e as Error).stack ?? e}`);
     return null;

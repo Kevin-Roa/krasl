@@ -11,6 +11,8 @@ export interface ForeignToken {
   v: string;
   /** offset in the scanned source */
   s: number;
+  /** end offset for a captured JSX expression */
+  e?: number;
   /** bracket depth */
   depth: number;
   [key: string]: unknown;
@@ -25,7 +27,14 @@ export interface ScanResult {
   unterminated?: boolean;
 }
 /** Tokenize foreign code, skipping strings and comments. `stopAtClose` stops at the first unmatched `}`. */
-export declare function scanForeign(lang: string, src: string, start?: number, opts?: { stopAtClose?: boolean; stopAtAnyClose?: boolean; jsx?: boolean; inner?: boolean }): ScanResult;
+export declare function scanForeign(lang: string, src: string, start?: number, opts?: {
+  stopAtClose?: boolean;
+  stopAtAnyClose?: boolean;
+  jsx?: boolean;
+  jsxTokens?: boolean;
+  onJsxTag?: (name: string, start: number, end: number) => void;
+  inner?: boolean;
+}): ScanResult;
 /** Find the end of a `{ ... }` foreign block (`start` is just after the opening brace): index of the closing brace, or -1. */
 export declare function findBlockEnd(lang: string, src: string, start: number): number;
 /** Bracket depth at the end of a line of foreign code. */
@@ -39,4 +48,4 @@ export declare function definedNames(lang: string, code: string): string[];
 /** True when `code` is a single JavaScript expression. */
 export declare function isSingleJsExpression(code: string, jsx?: boolean): boolean;
 /** Rewrite a JavaScript block so that it returns the value of its last expression statement. */
-export declare function returnLastJsExpression(code: string): string;
+export declare function returnLastJsExpression(code: string, jsx?: boolean): string;

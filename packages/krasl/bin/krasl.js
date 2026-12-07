@@ -13,9 +13,9 @@ import { compileOptions } from '../src/config/normalize.js';
 import { CodeGen } from '../src/compiler/codegen.js';
 import * as rt from '../src/runtime/node.js';
 
-// `krasl prog.krasl | head`: once the reader goes away, writes to stdout (ours, or output forwarded
-// from the Python / R hosts) fail with EPIPE. Exit quietly like other Unix tools instead of crashing.
-const brokenPipe = (e) => e && (e.code === 'EPIPE' || e.code === 'EOF' || e.code === 'ERR_STREAM_DESTROYED');
+// `krasl prog.krasl | head`: exit quietly when the output reader closes.
+// Node can report ECONNRESET instead of EPIPE on a socket-backed pipe.
+const brokenPipe = (e) => e && ['EPIPE', 'ECONNRESET', 'EOF', 'ERR_STREAM_DESTROYED'].includes(e.code);
 process.stdout.on('error', (e) => { if (brokenPipe(e)) process.exit(0); throw e; });
 process.stderr.on('error', (e) => { if (!brokenPipe(e)) throw e; }); // nowhere left to report to
 

@@ -47,6 +47,27 @@ after(async () => { assert.deepEqual(s.errors, [], 'server logged internal error
 
 const at = (doc, needle, delta = 0, nth = 0) => ({ textDocument: { uri: doc.uri }, position: pos(doc.text, needle, delta, nth) });
 
+test('TypeScript imports and explicit generic call signatures in the language server', async () => {
+  s.write('typed-api.ts', [
+    'export interface Row { name: string }',
+    'export function convert<T>(value: number, result: T): T;',
+    'export function convert<T>(value: string, result: T): T[];',
+    'export function convert<T>(value: number | string, result: T) { return typeof value === "string" ? [result] : result }',
+  ].join('\n'));
+  const doc = s.open('typed-import.krasl', [
+    'use ts "./typed-api.ts" { type Row, convert }',
+    'let bad: Row = {name: 1}',
+    'let good: list[int] = convert::[int]("key", 4)',
+    'print(bad, good)',
+  ].join('\n'));
+  const diagnostics = await doc.wait;
+  assert.deepEqual(diagnostics.filter((d) => d.severity === 1).map((d) => [d.range.start.line, d.code]), [[1, 'type-mismatch']]);
+  const signature = await s.req('textDocument/signatureHelp', at(doc, '"key", 4', 7));
+  assert.equal(signature.signatures.length, 2);
+  assert.equal(signature.activeSignature, 1);
+  assert.match(signature.signatures[1].label, /list\[T\]/);
+});
+
 test('references: across files (named import, uses, alias.member)', async () => {
   const refs = await s.req('textDocument/references', { ...at(geo, 'area'), context: { includeDeclaration: true } });
   const where = refs.map((r) => `${path.basename(r.uri)}:${r.range.start.line}:${r.range.start.character}`).sort();
@@ -354,6 +375,279 @@ test('completion in type positions offers types, not values', async () => {
     for (const t of ['Point', 'Named', 'int', 'str', 'list', 'Partial', 'HTMLElement']) assert.ok(labels.includes(t), `${needle}: ${t} offered`);
     for (const v of ['value', 'print', 'let']) assert.ok(!labels.includes(v), `${needle}: ${v} not offered`);
   }
+});
+
+test('type completion works inside incomplete aliases, generic calls and typed arrows', async () => {
+  for (const [i, source] of [
+    'type Point = {x: num}\ntype Result = |',
+    'type Point = {x: num}\nfn echo[T](x: T) -> T => x\nlet result = echo::[|](1)',
+    'type Point = {x: num}\nlet mapper = (item: |) -> Point => item',
+    'type Point = {x: num}\nlet mapper = (item: Point) -> | => item',
+    'type Point = {x: num}\nclass Box[T: |] {}',
+    'type Point = {x: num}\nfn test() {\n  let result: |\n  type Inner = Point\n}',
+  ].entries()) {
+    const text = source.replace('|', '');
+    const doc = s.open('incomplete-type-' + i + '.krasl', text);
+    await doc.wait;
+    const labels = items(await s.req('textDocument/completion', at(doc, text, source.indexOf('|')))).map((i) => i.label);
+    assert.ok(labels.includes('Point'), source);
+    assert.ok(labels.includes('PropertyDescriptor'), 'JavaScript interface types come from the catalog');
+    assert.ok(!labels.includes('print'), source);
+    if (i === 5) assert.ok(labels.includes('Inner'), 'later types are visible in the local scope');
+  }
+});
+
+test('qualified type completion and navigation include only exported type members', async () => {
+  const module = [
+    'export namespace Shapes {',
+    '  export type Base = {id: int}',
+    '  export type Box[T] = {value: T, base: Base}',
+    '  type Private = str',
+    '  export let runtime = 1',
+    '}',
+  ].join('\n');
+  const moduleUri = s.write('type-shapes.krasl', module);
+  const text = [
+    'use "./type-shapes" as shapes',
+    'let box: shapes.Shapes.Box[str] = { value: "ok", base: {id: 1} }',
+    'let next: shapes.Shapes.',
+    'print(box)',
+  ].join('\n');
+  const doc = s.open('qualified-types.krasl', text);
+  await doc.wait;
+  const labels = items(await s.req('textDocument/completion', at(doc, 'let next: shapes.Shapes.', 24))).map((i) => i.label);
+  assert.deepEqual(labels.sort(), ['Base', 'Box']);
+  const def = await s.req('textDocument/definition', at(doc, 'Box[str]'));
+  assert.equal(def.uri, moduleUri);
+  assert.equal(slice(module, def.range), 'Box');
+  const references = await s.req('textDocument/references', { ...at(doc, 'Box[str]'), context: { includeDeclaration: true } });
+  assert.deepEqual(new Set(references.map((ref) => ref.uri)), new Set([moduleUri, doc.uri]));
+  const hover = await s.req('textDocument/hover', at(doc, 'Box[str]'));
+  assert.match(hover.contents.value, /value: str, base: \{id: int\}/);
+  const valueHover = await s.req('textDocument/hover', at(doc, 'print(box)', 6));
+  assert.match(valueHover.contents.value, /Expanded type[\s\S]*value: str, base: \{id: int\}/);
+  const typeDef = await s.req('textDocument/typeDefinition', at(doc, 'print(box)', 6));
+  assert.equal(typeDef[0].uri, moduleUri);
+  assert.equal(slice(module, typeDef[0].range), 'Box');
+});
+
+test('TypeScript type completion, hover, and definition follow re-exports to declarations', async () => {
+  const tsSource = [
+    '/** Data returned by the service. */',
+    'export interface Row<T> { name: string; value: T }',
+    'export type Pair<T> = { row: Row<T> }',
+  ].join('\r\n');
+  const declarationUri = s.write('service-types.d.ts', tsSource);
+  s.write('service.ts', 'export type { Row, Pair } from "./service-types.d.ts";\nexport const runtime = 1;');
+  const doc = s.open('ts-type-editor.krasl', [
+    'use ts "./service.ts" as api',
+    'use ts "./service.ts" { type Row as Entry }',
+    'let e: Entry[str] = {name: "one", value: "one"}',
+    'let p: api.Pair[int] = {row: {name: "two", value: 2}}',
+    'let next: api.',
+    'print(e, p)',
+  ].join('\n'));
+  await doc.wait;
+  const labels = items(await s.req('textDocument/completion', at(doc, 'let next: api.', 14))).map((i) => i.label);
+  assert.deepEqual(labels.sort(), ['Pair', 'Row']);
+  const entries = items(await s.req('textDocument/completion', at(doc, 'type Row', 5))).map((i) => i.label);
+  assert.deepEqual(entries.sort(), ['Pair', 'Row']);
+  for (const [needle, target] of [['Row as Entry', 'Row'], ['Entry[str]', 'Row'], ['Pair[int]', 'Pair']]) {
+    const def = await s.req('textDocument/definition', at(doc, needle));
+    assert.equal(def.uri, declarationUri);
+    assert.equal(slice(tsSource.replaceAll('\r\n', '\n'), def.range), target);
+  }
+  const tsHover = await s.req('textDocument/hover', at(doc, 'Entry[str]'));
+  assert.match(tsHover.contents.value, /name: str, value: str/);
+  assert.match(tsHover.contents.value, /Data returned by the service/);
+  const inferred = await s.req('textDocument/typeDefinition', at(doc, 'print(e, p)', 9));
+  assert.equal(inferred[0].uri, declarationUri);
+  assert.equal(slice(tsSource.replaceAll('\r\n', '\n'), inferred[0].range), 'Pair');
+});
+
+test('Python stub types support completion, hover, definition, and typed embedded captures', async () => {
+  s.write('native-api.py', 'raise RuntimeError("Editor analysis must never execute this file")');
+  const stub = [
+    'from typing import TypedDict',
+    'class Row(TypedDict):',
+    '    name: str',
+    '    counts: list[int]',
+    'def load() -> Row: ...',
+  ].join('\n');
+  const stubUri = s.write('native-api.pyi', stub);
+  const doc = s.open('native-type-editor.krasl', [
+    'use py "./native-api.py" as api',
+    'use py "./native-api.py" { type Row, load }',
+    'let row: Row = load()',
+    'let count = row.counts[0]',
+    'print(row)',
+    'py> str(count)',
+    'fn twice(n: int) -> int py { return n * 2 }',
+    'let next: api.',
+  ].join('\n'));
+  await doc.wait;
+  const names = items(await s.req('textDocument/completion', at(doc, 'let next: api.', 14))).map((i) => i.label);
+  assert.deepEqual(names, ['Row']);
+  const definition = await s.req('textDocument/definition', at(doc, 'row: Row', 5));
+  assert.equal(definition.uri, stubUri);
+  assert.equal(slice(stub, definition.range), 'Row');
+  const hover = await s.req('textDocument/hover', at(doc, 'row: Row', 5));
+  assert.match(hover.contents.value, /name: str, counts: list\[int\]/);
+  const typeDef = await s.req('textDocument/typeDefinition', at(doc, 'print(row)', 6));
+  assert.equal(typeDef[0].uri, stubUri);
+  const captured = await s.req('krasl/embeddedDocument', at(doc, 'str(count)', 4));
+  assert.match(captured.content, /count: int/);
+  assert.equal(captured.content.split('\n')[captured.position.line], 'str(count)');
+  const wrapper = await s.req('krasl/embeddedDocument', at(doc, 'return n', 7));
+  assert.match(wrapper.content, /def twice\(n: int\) -> int:/);
+});
+
+test('destructured parameters retain imported properties, defaults, and rest types in editor features', async () => {
+  const tsSource = [
+    'export interface CodePayload { text: string }',
+    'export interface CodeBlockProps { code: string; lang?: string; runnable?: boolean; note?: string | null; payload: CodePayload; extra: number }',
+  ].join('\n');
+  const tsUri = s.write('code-block-props.ts', tsSource);
+  const doc = s.open('destructured-props.krasl', [
+    'use ts "./code-block-props.ts" { type CodeBlockProps }',
+    'fn CodeBlock({code, lang = "krasl", runnable = nil, note = "none", payload, ...props}: CodeBlockProps) {',
+    '  print(code, lang, runnable, note, payload)',
+    '  return props.extra',
+    '}',
+    'let fnValue: fn(CodeBlockProps) -> str = ({code: value}) => value',
+    'CodeBlock({code: "print(1)", payload: {text: "hi"}, extra: 3})',
+    'fn native({code, lang = "krasl"}: CodeBlockProps) -> str py { return code + lang }',
+  ].join('\n'));
+  const diagnostics = await doc.wait;
+  assert.deepEqual(diagnostics.filter((d) => d.severity === 1), []);
+  for (const [needle, name, type] of [
+    ['code, lang, runnable', 'code', 'str'], ['lang, runnable', 'lang', 'str'],
+    ['runnable, note', 'runnable', 'bool?'], ['note, payload', 'note', 'str?'],
+    ['props.extra', 'props', '{extra: num}'], ['value\nCodeBlock', 'value', 'str'],
+  ]) {
+    const hover = await s.req('textDocument/hover', at(doc, needle));
+    assert.ok(hover.contents.value.includes(`${name}: ${type}`), hover.contents.value);
+  }
+  const target = await s.req('textDocument/definition', at(doc, 'code, lang, runnable'));
+  assert.equal(slice(doc.text, target.range), 'code');
+  assert.equal(target.range.start.line, 1);
+  const typeTarget = await s.req('textDocument/definition', at(doc, ': CodeBlockProps)', 2));
+  assert.equal(typeTarget.uri, tsUri);
+  assert.equal(slice(tsSource, typeTarget.range), 'CodeBlockProps');
+  const payloadHover = await s.req('textDocument/hover', at(doc, 'payload)'));
+  assert.match(payloadHover.contents.value, /payload: CodePayload[\s\S]*Expanded type[\s\S]*text: str/);
+  const payloadType = await s.req('textDocument/typeDefinition', at(doc, 'payload)'));
+  assert.equal(payloadType[0].uri, tsUri);
+  assert.equal(slice(tsSource, payloadType[0].range), 'CodePayload');
+  const completion = items(await s.req('textDocument/completion', at(doc, 'props.extra', 'props.'.length)));
+  assert.deepEqual(completion.map((item) => item.label), ['extra']);
+  const signature = await s.req('textDocument/signatureHelp', at(doc, 'CodeBlock({code:', 10));
+  assert.match(signature.signatures[0].label, /\}: CodeBlockProps\)/);
+  assert.doesNotMatch(signature.signatures[0].label, /CodeBlockProps: CodeBlockProps/);
+  const embedded = await s.req('krasl/embeddedDocument', at(doc, 'return code + lang', 7));
+  assert.match(embedded.content, /def native\(code: str, lang: str\) -> str:/);
+});
+
+test('completion offers keys inside destructuring patterns from annotations, sources, and callback types', async () => {
+  s.write('completion-props.ts', [
+    'export interface Props { code: string; lang?: string; runnable?: boolean; payload: { text: string; count: number } }',
+  ].join('\n'));
+  const imports = 'use ts "./completion-props.ts" { type Props }\n';
+  const complete = async (source, index, triggerCharacter) => {
+    const text = source.replace('|', '');
+    const doc = s.open('binding-completion-' + index + '.krasl', text);
+    await doc.wait;
+    const context = triggerCharacter ? { triggerKind: 2, triggerCharacter } : { triggerKind: 1 };
+    return { text, results: items(await s.req('textDocument/completion', { ...at(doc, text, source.indexOf('|')), context })) };
+  };
+  const all = ['code', 'lang', 'payload', 'runnable'];
+  for (const [index, [source, expected, triggerCharacter]] of [
+    [imports + 'fn CodeBlock({|}: Props) {}', all, '{'],
+    [imports + 'fn CodeBlock({code,|}: Props) {}', ['lang', 'payload', 'runnable'], ','],
+    [imports + 'fn CodeBlock({code,\n  la|: language}: Props) {}', ['lang', 'payload', 'runnable']],
+    [imports + 'fn CodeBlock({payload: {te|}, code}: Props) {}', ['count', 'text']],
+    [imports + 'fn unpack([{|}]: [Props]) {}', all, '{'],
+    [imports + 'let view: fn(Props) -> str = ({|}) => "ok"', all, '{'],
+    [imports + 'fn accept(f: fn(Props) -> str) {}\naccept(fn({|}) => "ok")', all, '{'],
+    ['let {|} = {code: "x", count: 2}', ['code', 'count'], '{'],
+    ['let {|} = {"dash-key": 1}', ['dash-key'], '{'],
+    [imports + 'fn f({|}: Props = {code: "x", payload: {text: "y", count: 2}}) {}', all, '{'],
+    [imports + 'fn f(rows: list[Props]) { for {|} in rows {} }', all, '{'],
+    [imports + 'fn f({|\n code}: Props) {}', ['lang', 'payload', 'runnable'], '{'],
+  ].entries()) {
+    const { text, results } = await complete(source, index, triggerCharacter);
+    assert.deepEqual(results.map((item) => item.label).sort(), expected, source);
+    if (index === 2) {
+      const edit = results.find((item) => item.label === 'lang').textEdit;
+      assert.equal(slice(text, edit.range), 'la');
+      assert.match(edit.newText, /^lang$/);
+    }
+    if (index === 8) {
+      assert.equal(results[0].textEdit.newText, '"dash-key": dash_key');
+    }
+    if (index === 11) {
+      assert.equal(results.find((item) => item.label === 'lang').textEdit.newText, 'lang, ');
+    }
+  }
+  const { results } = await complete(imports + 'fn f({lang = "krasl"}: Props) { lang.| }', 'member');
+  assert.ok(results.some((item) => item.label === 'upper'));
+  const { results: defaults } = await complete(imports + 'fn f({lang = |}: Props) {}', 'default');
+  assert.ok(defaults.some((item) => item.label === 'str'));
+  assert.ok(!defaults.some((item) => item.label === 'runnable'));
+});
+
+test('JSX values and intrinsic tags have types, and JSX.Element completes in annotations', async () => {
+  const doc = s.open('jsx-element-types.krasl', [
+    'fn View() { jsx { <svg width={18}><circle /></svg> } }',
+    'let button = jsx { <button disabled className="go">Push</button> }',
+    'let rendered = View()',
+    'print(button.props.className, rendered.type)',
+    'let pending: JSX.',
+  ].join('\n'));
+  await doc.wait;
+  const button = await s.req('textDocument/hover', at(doc, 'button.props'));
+  assert.match(button.contents.value, /let button: JSX\.Element[\s\S]*type: "button"[\s\S]*className: str/);
+  const rendered = await s.req('textDocument/hover', at(doc, 'rendered.type'));
+  assert.match(rendered.contents.value, /let rendered: JSX\.Element[\s\S]*type: "svg"/);
+  const tag = await s.req('textDocument/hover', at(doc, '<circle', 1));
+  assert.match(tag.contents.value, /<circle>: JSX\.Element[\s\S]*SVGCircleElement/);
+  const props = items(await s.req('textDocument/completion', at(doc, 'button.props.', 'button.props.'.length)));
+  assert.deepEqual(props.map((item) => item.label).sort(), ['children', 'className', 'disabled']);
+  const type = items(await s.req('textDocument/completion', at(doc, 'JSX.', 4)));
+  assert.deepEqual(type.map((item) => item.label), ['Element']);
+});
+
+test('completion survives editing destructured JSX props and reaches rest bindings', async () => {
+  const header = [
+    'let data: { code: str, lang?: str, runnable?: bool } = {code: "hello"}',
+    'let node: JSX.Element = jsx { <code {...data} /> }',
+  ].join('\n') + '\n';
+  const initial = header + 'let {props: {code}} = node\nprint(code)';
+  const doc = s.open('jsx-binding-edits.krasl', initial);
+  await doc.wait;
+  const changed = header + 'let {props: {code,}} = node\nprint(code)';
+  await s.conn.sendNotification('textDocument/didChange', {
+    textDocument: { uri: doc.uri, version: 2 }, contentChanges: [{ text: changed }],
+  });
+  const results = items(await s.req('textDocument/completion', {
+    textDocument: { uri: doc.uri }, position: pos(changed, 'code,', 5),
+    context: { triggerKind: 2, triggerCharacter: ',' },
+  }));
+  assert.deepEqual(results.map((item) => item.label).sort(), ['lang', 'runnable']);
+  assert.match(results.find((item) => item.label === 'runnable').detail, /runnable\?: bool/);
+
+  const members = s.open('jsx-binding-members.krasl', header + [
+    'let {props: {code, ...props}} = node',
+    'tsx { const el = <button title="Push" disabled />; const {props: {title, ...flags}} = el; }',
+    'print(props.lang, flags.disabled, title)',
+  ].join('\n'));
+  await members.wait;
+  const rest = items(await s.req('textDocument/completion', at(members, 'props.lang', 'props.'.length)));
+  assert.deepEqual(rest.map((item) => item.label).sort(), ['lang', 'runnable']);
+  const flags = items(await s.req('textDocument/completion', at(members, 'flags.disabled', 'flags.'.length)));
+  assert.deepEqual(flags.map((item) => item.label), ['disabled']);
+  const title = await s.req('textDocument/hover', at(members, 'title)'));
+  assert.match(title.contents.value, /title: str/);
 });
 
 test('definition, references and rename work on names in types', async () => {

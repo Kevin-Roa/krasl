@@ -147,7 +147,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         try {
           const hovers = await vscode.commands.executeCommand<vscode.Hover[] | undefined>('vscode.executeHoverProvider', at.uri, at.pos);
           const h = hovers?.find((x) => x.contents.length > 0);
-          if (h) return new vscode.Hover(h.contents, h.range ? rangeToKrasl(at.emb, h.range) ?? undefined : undefined);
+          if (h) {
+            const jsx = at.emb.languageId === 'javascriptreact' || at.emb.languageId === 'typescriptreact';
+            const untyped = jsx && h.contents.some((content) =>
+              /(?:^|[:\n])\s*any\s*(?:$|\n)/.test(typeof content === 'string' ? content : content.value));
+            if (untyped) {
+              const typed = await next(document, position, token);
+              if (typed) return typed;
+            }
+            return new vscode.Hover(h.contents, h.range ? rangeToKrasl(at.emb, h.range) ?? undefined : undefined);
+          }
         } catch { /* fall back to the Krasl server */ }
       }
       return next(document, position, token);
@@ -199,11 +208,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
   const config = vscode.workspace.getConfiguration('krasl');
   const watcher = vscode.workspace.createFileSystemWatcher('**/*.{krasl,kr}');
+  const typesWatcher = vscode.workspace.createFileSystemWatcher('**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,pyi,lua,R,r,json}');
   const pluginWatcher = vscode.workspace.createFileSystemWatcher('**/{krasl.config.js,krasl.config.mjs,krasl.config.cjs,krasl.config.json,package.json}');
-  context.subscriptions.push(watcher, pluginWatcher);
+  context.subscriptions.push(watcher, pluginWatcher, typesWatcher);
   const clientOptions: LanguageClientOptions = {
     documentSelector: [{ language: 'krasl', scheme: 'file' }, { language: 'krasl', scheme: 'untitled' }],
-    synchronize: { configurationSection: 'krasl', fileEvents: [watcher, pluginWatcher] },
+    synchronize: { configurationSection: 'krasl', fileEvents: [watcher, pluginWatcher, typesWatcher] },
     initializationOptions: {
       diagnostics: config.get('diagnostics'),
       completion: config.get('completion'),

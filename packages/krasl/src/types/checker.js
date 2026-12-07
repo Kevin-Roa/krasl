@@ -12,7 +12,7 @@ import { KEYWORDS } from '../compiler/lexer.js';
 import { resolve, resolveType, refAt, regionAt, classMembers, enclosingClassAt, matchOpenBackIn } from './analyzer.js';
 import { BUILTINS } from './builtins.js';
 import { jsGlobal, jsType } from './jsglobals.js';
-import { inferFor, getInferHost } from './infer.js';
+import { inferFor, getInferHost, namedParameter } from './infer.js';
 import {
   NIL, deref, widen, isCertain, isLoose, isNumeric, hasNil, nonNil, parts, show, subst, union,
 } from './model.js';
@@ -27,7 +27,7 @@ import { resolveTypeNode, makeEnv } from './typeexpr.js';
 /** @typedef {import('./infer.js').Infer} Infer */
 /** @typedef {{ type: string, pos: number, [key: string]: any }} Node */
 
-const NOT_CALLABLE = new Set(['int', 'float', 'num', 'str', 'bool', 'nil', 'list', 'set', 'dict', 'range', 'bigint', 'tuple']);
+const NOT_CALLABLE = new Set(['int', 'float', 'num', 'str', 'bool', 'nil', 'list', 'set', 'dict', 'range', 'bigint', 'tuple', 'namespace']);
 const OBJECT_PROTO = new Set(['toString', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toLocaleString', 'constructor', '__proto__']);
 
 /**
@@ -88,7 +88,7 @@ function tokenPass(a, mode, out) {
 
   // calls: non-callable values, argument counts
   for (const c of a.calls) {
-    if (!c.name || regionAt(a, c.open)) continue;
+    if (!c.name || c.typeArgs || regionAt(a, c.open)) continue;
     if (!c.dotted && !c.optional) {
       const sym = refAt(a, c.calleeStart)?.sym;
       if (sym && (sym.kind === 'constant' || (strict && sym.kind === 'variable')) && !sym.annotation) {
@@ -114,11 +114,11 @@ function tokenPass(a, mode, out) {
         if (m && m.kind === 'method' && (recv.k === 'class') === !!m.isStatic) { target = m; targetA = recv.a; }
       }
     }
-    if (!target) continue;
+    if (!target || target.overloads?.length) continue;
     let params = target.params;
     if (target.kind === 'class') {
       const init = classMembers(targetA, target).find((m) => m.name === 'init');
-      if (!init) continue;
+      if (!init || init.overloads?.length) continue;
       params = init.params;
     }
     if (!params || params.some((p) => p.rest)) continue;
@@ -142,7 +142,7 @@ function tokenPass(a, mode, out) {
   // members on closed shapes: dict literals that never escape, Krasl class instances
   const writtenMembers = new Set(a.members.filter((m) => m.write).map((m) => m.name));
   for (const m of a.members) {
-    if (m.write || regionAt(a, m.start)) continue;
+    if (m.type || m.write || regionAt(a, m.start)) continue;
     // `x?.name`, `x.name?.y`, `x.name ?? d`: the code expects the member may be missing
     if (a.src.startsWith('?.', m.dot) || /^\s*(\?\.|\?\?)/.test(a.src.slice(m.end, m.end + 8))) continue;
     const recvText = a.src.slice(m.objStart, m.dot).trim();
@@ -297,11 +297,9 @@ class AstChecker {
       case 'Let': {
         if (s.value) this.expr(s.value, base);
         if (s.typeAnn) this.checkTypeNode(s.typeAnn, base);
-        if (s.typeAnn && s.value && s.target?.type === 'Ident') {
-          const sym = this.symAt.get(base + s.target.pos);
-          const declared = sym ? this.inf.declaredType(sym) : null;
-          if (declared) this.checkAssign(s.value, base, declared);
-        }
+        const declared = s.typeAnn ? resolveTypeNode(s.typeAnn, makeEnv(this.inf, base)) : null;
+        if (declared && s.value) this.checkAssign(s.value, base, declared);
+        this.checkBinding(s.target, base, declared);
         return;
       }
       case 'Assign': {
@@ -324,10 +322,12 @@ class AstChecker {
           this.expr(t.index, base);
           const recv = deref(this.inf.typeOf(t.object, base));
           if ((recv.k === 'list' || recv.k === 'tuple') && recv.ro) this.report(base + t.pos, this.endOf(t, base), `Index signature in type '${show(recv)}' only permits reading`, 'readonly');
+          if (recv.k === 'namespace') this.report(base + t.pos, this.endOf(t, base), `'${show(recv)}' only permits reading`, 'readonly');
         } else this.expr(t, base);
         return;
       }
       case 'ExprStmt': this.expr(s.expr, base); return;
+      case 'ForeignStmt': this.foreignCall(s, base); return;
       case 'Return': {
         if (s.value) this.expr(s.value, base);
         const fn = this.fns[this.fns.length - 1];
@@ -338,8 +338,9 @@ class AstChecker {
         return;
       }
       case 'Throw': this.expr(s.value, base); return;
-      case 'FnDecl': this.fn(s, base, this.symAt.get(base + s.pos + this.a.src.slice(base + s.pos).indexOf(s.name)) ?? null); return;
+      case 'FnDecl': this.fn(s, base, this.symAt.get(base + s.namePos) ?? null); return;
       case 'Class': this.cls(s, base); return;
+      case 'Namespace': this.block(s.body, base); return;
       case 'If': this.expr(s.test, base); this.block(s.cons, base); if (s.alt) { if (s.alt.type === 'If') this.stmt(s.alt, base); else this.block(s.alt, base); } return;
       case 'While': this.expr(s.test, base); this.block(s.body, base); return;
       case 'Loop': this.block(s.body, base); return;
@@ -374,15 +375,23 @@ class AstChecker {
 
   /** `use "./x" { Point }` where Point is a type: it must be imported with `type`. @param {Node} s @param {number} base */
   use(s, base) {
-    if (s.lang !== 'krasl' || !s.names) return;
+    if (!s.names) return;
     const host = getInferHost();
     for (const n of s.names) {
-      if (n.typeOnly) continue;
-      const sym = this.a.symbols.find((x) => x.kind === 'import' && x.use?.spec === s.spec && x.name === n.as && x.declStart >= base + s.pos - 8);
+      const sym = this.a.symbols.find((x) => x.kind === 'import' && x.use?.spec === s.spec && x.name === n.as && x.declStart === base + s.pos);
       if (!sym) continue;
+      const at = sym.importedName ?? { start: sym.start, end: sym.end };
       const target = host.followImport(this.a, sym);
-      if (target?.sym && (target.sym.kind === 'type' || target.sym.kind === 'interface')) {
-        const at = sym.importedName ?? { start: sym.start, end: sym.end };
+      if (!target && s.lang !== 'krasl') {
+        const mod = host.foreignModule?.(this.a, s.lang, s.spec) ?? (s.lang === 'ts' ? host.typeScriptModule?.(this.a, s.spec) : null);
+        const entry = mod?.child(n.name);
+        if (mod && !entry && (s.lang === 'ts' || n.typeOnly)) this.report(at.start, at.end, `Module '${s.spec}' has no exported member '${n.name}'`, 'unknown-export');
+        else if (entry && !n.typeOnly && entry.type() && !entry.value()) this.report(at.start, at.end, `'${n.name}' is a type and must be imported with 'type'`, 'type-import');
+        else if (entry && n.typeOnly && !entry.type() && !entry.names().length) this.report(at.start, at.end, `'${n.name}' refers to a value, but is being imported as a type`, 'value-as-type');
+        continue;
+      }
+      if (n.typeOnly) continue;
+      if (target?.sym && (target.sym.kind === 'type' || target.sym.kind === 'interface' || target.sym.use?.typeOnly)) {
         this.report(at.start, at.end, `'${n.name}' is a type and must be imported with 'type': use "${s.spec}" { type ${n.name} }`, 'type-import');
       }
     }
@@ -393,15 +402,44 @@ class AstChecker {
    * @param {Node} n @param {number} base @param {Sym | null} sym @param {string} [name]
    */
   fn(n, base, sym, name) {
+    for (const signature of n.overloads ?? []) this.fn(signature, base, null, name);
+    if (sym && n.decorators) this.decorators(n.decorators, base, this.inf.fnType(sym));
+    if (sym?.overloads) {
+      const implementation = this.inf.fnType(sym);
+      for (const signature of implementation.overloads ?? []) {
+        const map = new Map();
+        signature.tparams?.forEach((p, i) => {
+          const impl = implementation.tparams?.[i];
+          if (impl) map.set(p.id, impl);
+        });
+        const actual = implementation.params ?? [];
+        const exposed = signature.params ?? [];
+        const required = (ps) => ps.filter((p) => !p.optional && !p.rest).length;
+        const safe = required(actual) <= required(exposed) &&
+          (actual.some((p) => p.rest) || (!exposed.some((p) => p.rest) && actual.length >= exposed.length)) &&
+          exposed.every((p, i) => {
+            const q = actual[i] ?? actual.find((x) => x.rest);
+            if (q && !q.rest && !p.rest && !p.positionalOnly && (q.positionalOnly || p.name !== q.name)) return false;
+            const from = p.type;
+            const to = q?.type ? deref(q.type) : null;
+            return !from || !to || assignable(subst(from, map), !p.rest && q?.rest && to.k === 'list' ? to.of : to, this.inf);
+          });
+        const a = implementation.ret(), b = subst(signature.ret(), map);
+        const resultFits = n.kind === 'init' || isLoose(a) || isLoose(b) || assignable(b, a, this.inf) || assignable(a, b, this.inf);
+        if (!safe || !resultFits) {
+          const at = signature.sym ?? sym;
+          this.report(at.start, at.end, `Overload for '${sym.name}' is incompatible with its implementation`, 'overload-implementation');
+        }
+      }
+    }
     for (const tp of n.typeParams ?? []) { if (tp.constraint) this.checkTypeNode(tp.constraint, base); if (tp.default) this.checkTypeNode(tp.default, base); }
     for (const p of n.params ?? []) {
       if (p.typeAnn) this.checkTypeNode(p.typeAnn, base);
+      const declared = p.typeAnn ? resolveTypeNode(p.typeAnn, makeEnv(this.inf, base)) : null;
+      this.checkBinding(p.pattern, base, declared);
       if (p.default) {
         this.expr(p.default, base);
-        if (p.typeAnn) {
-          const declared = resolveTypeNode(p.typeAnn, makeEnv(this.inf, base));
-          this.checkAssign(p.default, base, declared);
-        }
+        if (declared) this.checkAssign(p.default, base, declared);
       }
     }
     if (n.ret) this.checkTypeNode(n.ret, base);
@@ -416,7 +454,13 @@ class AstChecker {
     try {
       const body = n.body;
       if (!body) return;
-      if (body.foreign) return;
+      if (body.foreign) {
+        const actual = this.inf.jsxType(body.foreign, base, 'body');
+        if (actual && declared && deref(declared).k !== 'nil') {
+          this.checkAssign({ ...body.foreign, type: 'NativeLiteral', value: actual }, base, declared);
+        }
+        return;
+      }
       if (body.expr) {
         this.expr(body.expr, base);
         if (declared && deref(declared).k !== 'nil') this.checkAssign(body.expr, base, declared);
@@ -429,6 +473,26 @@ class AstChecker {
       if (declared && n.kind !== 'init' && deref(declared).k !== 'nil') this.checkTail(block.body ?? [], base, declared, block);
     } finally { this.fns.pop(); }
     void sym;
+  }
+
+  /** Check defaults inside a binding pattern against the projected annotation. @param {Node | undefined} pattern @param {number} base @param {Type | null} declared */
+  checkBinding(pattern, base, declared) {
+    if (!pattern) return;
+    if (pattern.type === 'DefaultPattern') {
+      this.expr(pattern.value, base);
+      if (declared && deref(declared).k !== 'nil') this.checkAssign(pattern.value, base, declared);
+      this.checkBinding(pattern.target, base, declared ? nonNil(declared) : null);
+    } else if (pattern.type === 'DictPattern') {
+      for (const prop of pattern.props) {
+        if (prop.rest) this.checkBinding(prop.value, base, null);
+        else this.checkBinding(prop.value, base, declared ? this.inf.bindingType(declared, String(prop.key)) : null);
+      }
+    } else if (pattern.type === 'ListPattern') {
+      pattern.elements.forEach((element, i) => {
+        if (element?.type === 'Rest') this.checkBinding(element.arg, base, null);
+        else this.checkBinding(element, base, declared ? this.inf.bindingType(declared, i) : null);
+      });
+    }
   }
 
   /**
@@ -461,8 +525,11 @@ class AstChecker {
         }
         return;
       case 'Loop': return;
-      // a trailing js / ts / jsx block is the function's value (not checked)
-      case 'ForeignStmt': return;
+      case 'ForeignStmt': {
+        const actual = this.inf.jsxType(last, base, 'tail');
+        if (actual) this.checkAssign({ ...last, type: 'NativeLiteral', value: actual }, base, declared);
+        return;
+      }
       case 'While': if (last.test?.type === 'Bool' && last.test.value) return; fallsOff(); return;
       case 'Try': {
         this.checkTail(last.block?.body ?? [], base, declared, last.block ?? last);
@@ -477,6 +544,7 @@ class AstChecker {
   cls(n, base) {
     const nameAt = base + n.pos + this.a.src.slice(base + n.pos).indexOf(n.name);
     const sym = this.symAt.get(nameAt);
+    if (sym && n.decorators) this.decorators(n.decorators, base, this.inf.typeOfSym(sym));
     for (const tp of n.typeParams ?? []) if (tp.constraint) this.checkTypeNode(tp.constraint, base);
     if (n.superClass) this.expr(n.superClass, base);
     for (const t of n.superTypeArgs ?? []) this.checkTypeNode(t, base);
@@ -488,7 +556,7 @@ class AstChecker {
           if (m.typeAnn) this.checkAssign(m.value, base, resolveTypeNode(m.typeAnn, makeEnv(this.inf, base)));
         }
       } else {
-        this.fn(m, base, null, m.name);
+        this.fn(m, base, this.symAt.get(base + m.namePos) ?? null, m.name);
       }
     }
     // implements
@@ -502,6 +570,35 @@ class AstChecker {
         if (why !== null) {
           this.report(base + it.pos, base + (it.end ?? it.pos + 1), `Class '${n.name}' incorrectly implements '${show(target)}'${why ? `: ${why}` : ''}`, 'implements');
         }
+      }
+    }
+  }
+
+  /** @param {Node[]} decorators @param {number} base @param {Type} target */
+  decorators(decorators, base, target) {
+    for (const decorator of decorators) {
+      this.expr(decorator, base);
+      const callable = deref(this.inf.typeOf(decorator, base));
+      if (isLoose(callable)) continue;
+      const start = this.startOf(decorator, base), end = this.endOf(decorator, base);
+      if (callable.k !== 'fn') {
+        if (NOT_CALLABLE.has(widen(callable).k)) this.report(start, end, 'Decorator must be callable', 'decorator');
+        continue;
+      }
+      const args = [target], named = new Map();
+      const signature = this.inf.selectOverload(callable, args, named, null, this.strict);
+      const params = signature?.params;
+      if (!signature || (params && (!params.length || params.slice(1).some((p) => !p.optional && !p.rest)))) {
+        this.report(start, end, 'Decorator must accept the decorated declaration as its argument', 'decorator');
+        continue;
+      }
+      const map = this.inf.callMap(signature, args, named, null);
+      const input = params?.[0]?.type;
+      const expected = input ? deref(subst(input, map)) : null;
+      const result = subst(signature.ret(), map);
+      if ((expected && !assignable(target, params?.[0]?.rest && expected.k === 'list' ? expected.of : expected, this.inf, { strict: true })) ||
+          !assignable(result, target, this.inf, { strict: true })) {
+        this.report(start, end, `Decorator must accept and return a value compatible with '${show(target)}'`, 'decorator');
       }
     }
   }
@@ -587,11 +684,17 @@ class AstChecker {
       case 'Member': this.expr(n.object, base); this.member(n, base); return;
       case 'Index': this.expr(n.object, base); this.expr(n.index, base); this.index(n, base); return;
       case 'Slice': this.expr(n.object, base); for (const k of ['start', 'end', 'step']) if (n[k]) this.expr(n[k], base); return;
-      case 'Call': this.call(n, base); return;
-      case 'New': this.expr(n.callee, base); for (const x of n.args ?? []) this.expr(x.value, base); return;
+      case 'Call': case 'New': this.call(n, base); return;
+      case 'ForeignExpr': this.foreignCall(n, base); return;
       case 'Pipe': {
         this.expr(n.left, base);
         const r = n.right;
+        if (r?.type === 'Call' && r.typeArgs && r.callee?.object?.type !== 'PipeHole') {
+          const args = r.args.map((x) => x.value?.type === 'Ident' && x.value.name === '_' ? { ...x, value: n.left } : x);
+          if (args.every((x, i) => x === r.args[i])) args.unshift({ value: n.left });
+          this.call({ ...r, args }, base);
+          return;
+        }
         if (r?.type === 'Call') { if (r.callee?.type !== 'Member') this.expr(r.callee, base); for (const x of r.args ?? []) if (!(x.value?.type === 'Ident' && x.value.name === '_')) this.expr(x.value, base); }
         else if (r?.type !== 'Member') this.expr(r, base);
         return;
@@ -615,11 +718,19 @@ class AstChecker {
     }
   }
 
+  /** @param {Node} n @param {number} base */
+  foreignCall(n, base) {
+    const call = this.inf.directForeignCall({ ...n, end: this.endOf(n, base) - base }, base);
+    if (call) this.call(call, base);
+  }
+
   /** Types used as values. @param {Node} n @param {number} base */
   ident(n, base) {
     const sym = resolve(this.a, n.name, base + n.pos);
     if (!sym) return;
-    if (sym.kind === 'type' || sym.kind === 'interface' || sym.kind === 'typeParam' || (sym.kind === 'import' && sym.use?.typeOnly)) {
+    const native = sym.foreignRegion && this.inf.foreignExport(sym);
+    if (sym.kind === 'type' || sym.kind === 'interface' || sym.kind === 'typeParam' || (sym.kind === 'import' && sym.use?.typeOnly) ||
+        (native && native.type() && !native.value())) {
       this.report(base + n.pos, base + n.pos + n.name.length, `'${n.name}' only refers to a type, but is being used as a value here`, 'type-as-value');
     }
   }
@@ -690,11 +801,11 @@ class AstChecker {
     if (recv.k === 'top') { this.report(this.startOf(n.object, base), this.endOf(n.object, base), `'${this.a.src.slice(this.startOf(n.object, base), this.endOf(n.object, base))}' is of type 'unknown'`, 'unknown-value'); return; }
     const t = deref(nonNil(recv));
     // `nil?.x` never evaluates the member
-    if (t.k === 'never' || !isCertain(t) || inf.member(t, prop) || OBJECT_PROTO.has(prop)) return;
+    if (t.k === 'never' || !isCertain(t) || inf.member(t, prop) || (t.k !== 'namespace' && OBJECT_PROTO.has(prop))) return;
     const w = widen(t);
     const declaredShape = parts(w).every((p) => {
       const d = deref(p);
-      return (d.k === 'dict' && d.decl) || d.k === 'instance' || d.k === 'tparam' || d.k === 'inter' ||
+      return (d.k === 'dict' && d.decl) || d.k === 'namespace' || d.k === 'instance' || d.k === 'foreignInstance' || d.k === 'tparam' || d.k === 'inter' ||
         (this.strict && ['str', 'list', 'tuple', 'int', 'float', 'num', 'bool', 'set', 'range'].includes(d.k));
     });
     if (!declaredShape) return;
@@ -737,7 +848,11 @@ class AstChecker {
     if (callee?.type === 'Member') { this.expr(callee.object, base); this.member({ ...callee, optional: callee.optional || n.optional }, base); }
     else this.expr(callee, base);
     for (const x of n.args ?? []) this.expr(x.value, base);
-    if ((n.args ?? []).some((/** @type {any} */ x) => x.spread || x.kwspread)) return;
+    for (const type of n.typeArgs ?? []) this.checkTypeNode(type, base);
+    const explicit = inf.explicitArgs(n, base);
+    const argRange = n.typeArgRange ?? { start: callee.pos, end: callee.pos + 1 };
+    const reportArgs = (message, code) => this.report(base + argRange.start, base + argRange.end, message, code);
+    const spread = (n.args ?? []).some((/** @type {any} */ x) => x.spread || x.kwspread);
     /** @type {Type} */
     let f;
     if (callee?.type === 'Member') {
@@ -749,25 +864,21 @@ class AstChecker {
     // `f?.(x)` only calls a value that is not nil
     if (n.optional) f = deref(nonNil(f));
     if (f.k === 'never') return;
-    /** @type {import('./index.js').TParam[]} */
-    let tparams = [];
     if (f.k === 'class') {
-      const init = inf.instanceMember({ k: 'instance', sym: f.sym, a: f.a }, 'init', true);
-      tparams = inf.engineFor(f.a).tparamsOf(f.sym);
-      const it = init ? deref(init.type()) : null;
-      if (!it || it.k !== 'fn') return;
-      f = { ...it, tparams: tparams.length ? tparams : undefined, sym: undefined };
-      if (!it.params?.some((p) => p.type)) return;
+      const signature = inf.constructorSignature(f);
+      if (!signature || (!explicit && !signature.overloads && !signature.params?.some((p) => p.type))) return;
+      f = signature;
     }
     // `Map()`: a JavaScript class that can only be constructed
-    if (f.k === 'js' && !n.optional) {
+    if (f.k === 'js' && !n.optional && n.type !== 'New') {
       const def = jsType(f.name);
       if (def?.new?.length && !def.call?.length) {
         const name = f.name.replace(/Constructor$/, '');
         this.report(this.startOf(callee, base), this.endOf(callee, base), `'${name}' is a class and must be called with 'new': new ${name}(...)`, 'needs-new');
+        return;
       }
-      return;
     }
+    if (explicit) f = inf.catalogSignature(f, n.type === 'New') ?? f;
     if (f.k !== 'fn') {
       const w = widen(f);
       if (isCertain(w) && NOT_CALLABLE.has(w.k)) {
@@ -775,35 +886,62 @@ class AstChecker {
       }
       return;
     }
-    if (!f.params || f.builtin) return;
+    if (f.constructOnly && n.type !== 'New') {
+      this.report(this.startOf(callee, base), this.endOf(callee, base), `'${f.name ?? 'This class'}' must be called with 'new'`, 'needs-new');
+      return;
+    }
+    if (f.builtin) {
+      if (explicit) reportArgs(`'${f.name ?? 'This callable'}' is not generic`, 'type-args');
+      return;
+    }
+    if (f.foreign === 'lua' && (n.args ?? []).some((arg) => arg.name || arg.kwspread)) return;
+    const argTypes = spread ? [] : (n.args ?? []).filter((x) => !x.name).map((x) => inf.literalTypeOf(x.value, base));
+    /** @type {Map<string, Type>} */
+    const named = new Map(spread ? [] : (n.args ?? []).filter((x) => x.name).map((x) => [x.name, inf.literalTypeOf(x.value, base)]));
+    if (spread) {
+      if (explicit && !f.overloads) inf.callMap(f, argTypes, named, explicit, reportArgs);
+      return;
+    }
+    const selected = inf.selectOverload(f, argTypes, named, explicit, this.strict);
+    if (!selected) {
+      this.report(this.startOf(callee, base), this.endOf(n, base), `No overload of '${f.name ?? 'this callable'}' matches this call`, 'no-overload');
+      return;
+    }
+    const fromOverload = !!f.overloads;
+    f = selected;
+    if (!f.params) {
+      if (explicit) inf.callMap(f, argTypes, named, explicit, reportArgs);
+      return;
+    }
     const params = f.params;
+    const positional = params.filter((p) => !p.keywordOnly && !p.keywordRest);
     /** @type {Array<{ node: Node, param: import('./index.js').ParamInfo, rest: boolean }>} */
     const bound = [];
     let i = 0;
+    let extraPositional = false;
     for (const x of n.args ?? []) {
       if (x.name) {
-        const p = params.find((q) => q.name === x.name);
+        const p = namedParameter(params, x.name);
         if (p) bound.push({ node: x.value, param: p, rest: false });
+        else if (f.foreign === 'py') this.report(this.startOf(x.value, base), this.endOf(x.value, base), `'${f.name ?? 'This Python function'}' has no keyword parameter '${x.name}'`, 'unknown-arg');
         continue;
       }
-      const p = params[Math.min(i, params.length - 1)];
-      if (!p) break;
-      if (i >= params.length && !p.rest) {
-        if (!f.sym) this.report(this.startOf(x.value, base), this.endOf(x.value, base), `Expected ${params.length} argument${params.length === 1 ? '' : 's'}, but got ${(n.args ?? []).filter((/** @type {any} */ y) => !y.name).length}`, 'arg-count');
+      const p = positional[i] ?? positional.find((p) => p.rest);
+      if (!p) {
+        extraPositional = true;
+        if (!f.sym || explicit) this.report(this.startOf(x.value, base), this.endOf(x.value, base), `Expected ${positional.length} positional argument${positional.length === 1 ? '' : 's'}, but got ${argTypes.length}`, 'arg-count');
         break;
       }
       bound.push({ node: x.value, param: p, rest: !!p.rest });
       i++;
     }
-    if (!f.sym) {
+    if ((!f.sym || explicit) && !fromOverload && !extraPositional) {
       const given = new Set((n.args ?? []).filter((/** @type {any} */ x) => x.name).map((/** @type {any} */ x) => x.name));
-      const missing = params.slice(i).filter((p) => !p.optional && !p.rest && !given.has(p.name));
+      const filled = new Set(positional.slice(0, i));
+      const missing = params.filter((p) => !filled.has(p) && !p.optional && !p.rest && (!given.has(p.name) || p.positionalOnly));
       if (missing.length) this.report(this.startOf(callee, base), this.endOf(n, base), `Expected ${params.filter((p) => !p.optional && !p.rest).length} argument${params.length === 1 ? '' : 's'}, but got ${i + given.size}`, 'arg-count');
     }
-    const argTypes = (n.args ?? []).filter((/** @type {any} */ x) => !x.name).map((/** @type {any} */ x) => inf.literalTypeOf(x.value, base));
-    /** @type {Map<string, Type>} */
-    const named = new Map((n.args ?? []).filter((/** @type {any} */ x) => x.name).map((/** @type {any} */ x) => [x.name, inf.literalTypeOf(x.value, base)]));
-    const map = f.tparams?.length ? inf.inferCall(f, argTypes, named) : new Map();
+    const map = inf.callMap(f, argTypes, named, explicit, reportArgs);
     for (const b of bound) {
       if (!b.param.type) continue;
       let expected = deref(b.param.type);
@@ -816,7 +954,7 @@ class AstChecker {
         this.report(this.startOf(b.node, base), this.endOf(b.node, base), `Argument of type '${show(widenFresh(actual, expected))}' is not assignable to parameter of type '${show(expected)}'${why ? `: ${why}` : ''}`, 'arg-type');
       } else this.excessProperties(b.node, base, expected);
     }
-    for (const tp of f.tparams ?? []) {
+    for (const tp of explicit ? [] : f.tparams ?? []) {
       const got = map.get(tp.id);
       if (!tp.bound || !got || !isCertain(got)) continue;
       const bound = subst(tp.bound, map);

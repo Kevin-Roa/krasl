@@ -120,6 +120,12 @@ class Builder {
   strings = [];
   interps = [];
   annotations = [];
+  /** Annotation ranges extended to include the space where a type is expected. */
+  typePositions = [];
+  /** @type {import('./index.js').ObjectBinding[]} */
+  objectBindings = [];
+  /** @type {Array<Range & { module: Sym }>} */
+  importLists = [];
   /** token indices of `(` that open parameter lists (not calls) */
   paramParens = new Set();
   /** `use ...` statements and `export { a as b }` aliases: identifiers there are not references */
@@ -164,6 +170,21 @@ class Builder {
     }
     // close whatever is still open at end of file
     while (this.scope !== this.root) this.popScope(this.src.length);
+    const groups = new Map();
+    for (const sym of this.symbols) {
+      if (sym.kind !== 'function' && sym.kind !== 'method') continue;
+      const scope = sym.scope ?? scopeAtRoot(this.root, sym.start);
+      let group = groups.get(scope);
+      if (!group) groups.set(scope, group = new Map());
+      const key = `${sym.isStatic ? 'static ' : ''}${sym.name}`;
+      if (sym.overloadSignature) {
+        if (!group.has(key)) group.set(key, []);
+        group.get(key).push(sym);
+      } else if (group.has(key)) {
+        sym.overloads = group.get(key);
+        group.delete(key);
+      }
+    }
     this.wrapTypeParamScopes();
   }
 
@@ -241,6 +262,7 @@ class Builder {
     return sym;
   }
 
+  /** @returns {Sym} */
   mkSym(name, kind, nameTok, declStart, detail, extra = {}) {
     return {
       name, kind, start: nameTok.s, end: nameTok.e, declStart, declEnd: this.lineEnd(nameTok.e),
@@ -308,7 +330,12 @@ class Builder {
     let j = k;
     for (; j < toks.length; j++) {
       const t = toks[j];
-      if (t.t === 'eof' || (j > k && t.nl && depth === 0)) break;
+      if (t.t === 'eof') break;
+      if (t.nl && depth === 0) {
+        const nextDeclaration = t.t === 'kw' && ['let', 'var', 'class', 'export', 'use', 'return'].includes(t.v) ||
+          t.t === 'id' && (t.v === 'type' || t.v === 'interface') && this.isTypeDecl(j);
+        if (j > k || nextDeclaration) break;
+      }
       if (t.t === 'foreign') break;
       if (kwStops && depth === 0 && t.t === 'kw' && kwStops.includes(t.v)) break;
       if (t.t === 'op') {
@@ -317,8 +344,17 @@ class Builder {
         else if (t.v in CLOSERS) { if (depth === 0) break; depth--; }
       }
     }
-    if (j > k) this.annotations.push([toks[k].s, toks[j - 1].e]);
+    this.annotationRange(k, j);
     return { end: j, text: j > k ? this.text(toks[k].s, toks[j - 1].e) : '', start: toks[k]?.s ?? 0 };
+  }
+
+  annotationRange(first, after) {
+    const start = this.tokens[first - 1].e;
+    const last = this.tokens[after - 1].e;
+    const next = this.tokens[after];
+    const end = next && !next.nl ? next.s : this.lineEnd(last);
+    this.typePositions.push([start, end]);
+    if (after > first) this.annotations.push([this.tokens[first].s, last]);
   }
 
   /** Token index just past a type expression starting at k (`type X = <type>`). */
@@ -395,12 +431,12 @@ class Builder {
     if (kind === 'type') {
       if (!isOp(toks[j], '=')) { this.i = j; return; }
       end = this.typeExprEnd(j + 1);
-      if (end > j + 1) this.annotations.push([toks[j + 1].s, toks[end - 1].e]);
+      this.annotationRange(j + 1, end);
     } else {
       let k = j;
       while (k < toks.length && toks[k].t !== 'eof' && !isOp(toks[k], '{')) k++;
+      if (isKw(toks[j], 'extends')) this.annotationRange(j + 1, k);
       if (!isOp(toks[k], '{')) { this.i = k; return; }
-      if (isKw(toks[j], 'extends') && k > j + 1) this.annotations.push([toks[j + 1].s, toks[k - 1].e]);
       open = k;
       close = this.matchClose(k);
       this.annotations.push([toks[open].s, toks[close].e]);
@@ -411,6 +447,7 @@ class Builder {
     const sym = this.addSym(this.mkSym(nameTok.v, kind, nameTok, exported ? toks[this.i - 1].s : kw.s, detail.slice(0, 120), {
       exported, declEnd, hoisted: true, typeParams: tp ? tp.syms : undefined, typeParamsRange: tp ? tp.range : undefined,
     }));
+    this.skipRanges.push([kw.s, kw.e]);
     if (tp) this.tparamScopes.push({ start: tp.range.start, owner: sym, syms: tp.syms });
     if (kind === 'interface') this.interfaceMembers(sym, open, close);
     this.i = Math.max(end, this.i + 1);
@@ -507,6 +544,12 @@ class Builder {
       this.typeDecl();
       return;
     }
+    if (t.t === 'id' && (t.v === 'enum' || t.v === 'namespace') &&
+        (this.atStmtStart(this.i) || isKw(toks[this.i - 1], 'export')) &&
+        toks[this.i + 1]?.t === 'id' && !toks[this.i + 1].nl && isOp(toks[this.i + 2], '{')) {
+      this.namedBlock(t);
+      return;
+    }
     if ((isKw(t, 'as') || (t.t === 'id' && t.v === 'satisfies')) && this.isCastAt(this.i)) {
       const ann = this.skipAnnotation(this.i + 1, CAST_STOPS, CAST_KW_STOPS);
       this.i = Math.max(ann.end, this.i + 1);
@@ -521,6 +564,17 @@ class Builder {
     switch (t.t) {
       case 'op':
         switch (t.v) {
+          case '::': {
+            if (!isOp(toks[this.i + 1], '[')) break;
+            const close = this.matchClose(this.i + 1);
+            if (close <= this.i + 1) break;
+            const next = isOp(toks[close + 1], '?.') ? close + 2 : close + 1;
+            if (isOp(toks[close], ']') && toks[next]?.t === 'op' && ['[', ']', ':'].includes(toks[next].v)) break;
+            this.typePositions.push([toks[this.i + 1].e, toks[close].s]);
+            if (!isOp(toks[close], ']') || isOp(toks[next], '(')) this.annotations.push([toks[this.i + 1].s, toks[close].e]);
+            this.i = close + 1;
+            return;
+          }
           case '{': this.openBrace(t); this.i++; return;
           case '}': this.closeBrace(t); this.i++; return;
           case '(': case '[': this.brackets.push({ ch: t.v, tok: this.i }); this.i++; return;
@@ -529,10 +583,10 @@ class Builder {
             if (top && top.ch === CLOSERS[t.v]) this.brackets.pop();
             this.i++;
             // `(a, b) => ...`
-            if (t.v === ')' && top && isOp(toks[this.i], '=>')) {
-              const { syms } = this.parseParams(top.tok, this.i - 1);
-              const at = toks[top.tok].s;
-              syms.forEach((s) => { s.lambda = { at, index: s.paramIndex ?? 0 }; });
+            if (t.v === ')' && top?.ch === '(' && (isOp(toks[this.i], '=>') || isOp(toks[this.i], '->'))) {
+              const { syms } = this.parseParams(top.tok, this.i - 1, toks[top.tok].s);
+              if (isOp(toks[this.i], '->')) this.i = this.skipAnnotation(this.i + 1, ['=>', ';']).end;
+              if (!isOp(toks[this.i], '=>')) return;
               this.arrowBody(syms);
             }
             return;
@@ -557,6 +611,7 @@ class Builder {
         break;
       case 'kw':
         switch (t.v) {
+          case 'export': if (isOp(toks[this.i + 1], '{')) { this.exportList(); return; } break;
           case 'let': case 'var': this.letDecl(t); return;
           case 'if': case 'elif': case 'while': this.guardHeader(t); break;
           case 'else': {
@@ -621,6 +676,60 @@ class Builder {
       case 'str': this.strings.push([t.s, t.e]); this.i++; return;
     }
     this.i++;
+  }
+
+  namedBlock(t) {
+    const toks = this.tokens;
+    const name = toks[this.i + 1];
+    const open = this.i + 2;
+    const exported = isKw(toks[this.i - 1], 'export');
+    const sym = this.addSym(this.mkSym(name.v, t.v === 'enum' ? 'enum' : 'namespace', name, t.s, `${t.v} ${name.v}`, { exported }));
+    this.skipRanges.push([t.s, t.e]);
+    if (t.v === 'namespace') {
+      this.pending = { syms: [], owner: sym, kind: 'block', depth: this.brackets.length };
+      this.i = open;
+      return;
+    }
+    const close = this.matchClose(open);
+    let value = 0;
+    for (let j = open + 1; j < close;) {
+      const member = toks[j++];
+      if (!isName(member)) continue;
+      if (isOp(toks[j], '=')) {
+        j++;
+        const negative = isOp(toks[j], '-');
+        if (negative) j++;
+        const literal = toks[j++];
+        if (literal?.t === 'num') value = (negative ? -1 : 1) * literal.v;
+        else if (!negative && literal?.t === 'str') value = literal.v;
+        else continue;
+      }
+      if (typeof value === 'string' || Number.isSafeInteger(value)) {
+        const child = this.mkSym(member.v, 'enumMember', member, member.s, `${sym.name}.${member.v}`, { enumValue: value });
+        sym.children.push(child);
+        this.symbols.push(child);
+      }
+      value = typeof value === 'number' ? value + 1 : NaN;
+    }
+    sym.declEnd = toks[close].e;
+    this.i = close + 1;
+  }
+
+  exportList() {
+    const toks = this.tokens;
+    const close = this.matchClose(this.i + 1);
+    const exports = this.scope.exportNames ??= new Map();
+    for (let j = this.i + 2; j < close; j++) {
+      const name = toks[j];
+      if (name.t !== 'id') continue;
+      if (isKw(toks[j + 1], 'as') && isName(toks[j + 2])) {
+        const alias = toks[j + 2];
+        exports.set(alias.v, name.v);
+        this.skipRanges.push([toks[j + 1].s, alias.e]);
+        j += 2;
+      } else exports.set(name.v, name.v);
+    }
+    this.i = close + 1;
   }
 
   /**
@@ -725,8 +834,11 @@ class Builder {
     return { names: r.names.map((n) => n.t), next: r.next };
   }
 
-  /** Like readPattern, with the path of each name inside the destructured value. */
-  readPatternP(k, stop = this.tokens.length, path = []) {
+  /** Like readPattern, with paths to the bindings and optional key completion positions.
+   * @param {number} k @param {number} [stop] @param {PathSeg[]} [path]
+   * @param {Array<Omit<import('./index.js').ObjectBinding, 'input'>>} [objects]
+   */
+  readPatternP(k, stop = this.tokens.length, path = [], objects) {
     const toks = this.tokens;
     const names = [];
     const t = toks[k];
@@ -735,18 +847,51 @@ class Builder {
     if (isOp(t, '[') || isOp(t, '{')) {
       const close = Math.min(this.matchClose(k), stop);
       const dict = t.v === '{';
+      const keys = [];
+      /** @type {import('./index.js').BindingKeySlot[]} */
+      const slots = [];
+      if (dict && objects) objects.push({ path, slots });
+      let slotStart = dict && objects ? t.e : undefined;
+      let hasRest = false;
       let j = k + 1;
       let index = 0;
       while (j < close) {
         const e = toks[j];
-        if (isOp(e, ',')) { j++; index++; continue; }
-        if (isOp(e, '...')) { const r = this.readPatternP(j + 1, close, [...path, { rest: true }]); names.push(...r.names); j = r.next; }
+        if (isOp(e, ',')) {
+          if (slotStart !== undefined) slots.push({ start: slotStart, end: e.s });
+          slotStart = dict && objects && !hasRest ? e.e : undefined;
+          j++;
+          index++;
+          continue;
+        }
+        if (slotStart !== undefined && (isName(e) || e.t === 'str')) {
+          slots.push({ start: slotStart, end: e.e, key: { start: e.s, end: e.e, name: String(e.v) }, aliased: isOp(toks[j + 1], ':') });
+        }
+        slotStart = undefined;
+        const firstName = names.length;
+        const firstObject = objects?.length ?? 0;
+        if (isOp(e, '...')) {
+          hasRest = true;
+          const rest = dict ? { rest: true, omit: keys.slice() } : { rest: true, from: index };
+          const r = this.readPatternP(j + 1, close, [...path, /** @type {PathSeg} */ (rest)], objects);
+          names.push(...r.names);
+          j = r.next;
+        }
         else if (dict && (isName(e) || e.t === 'str') && isOp(toks[j + 1], ':')) {
-          const r = this.readPatternP(j + 2, close, [...path, String(e.v)]); names.push(...r.names); j = r.next;
-        } else if (dict && isName(e)) { if (e.t === 'id') names.push({ t: e, path: [...path, e.v] }); j++; }
-        else { const r = this.readPatternP(j, close, [...path, index]); names.push(...r.names); j = Math.max(r.next, j + 1); }
+          const key = String(e.v);
+          keys.push(key);
+          const r = this.readPatternP(j + 2, close, [...path, key], objects);
+          names.push(...r.names);
+          j = r.next;
+        } else if (dict && isName(e)) {
+          keys.push(String(e.v));
+          if (e.t === 'id') names.push({ t: e, path: [...path, e.v] });
+          j++;
+        }
+        else { const r = this.readPatternP(j, close, [...path, index], objects); names.push(...r.names); j = Math.max(r.next, j + 1); }
         // skip a default value up to the next comma at this level
         if (isOp(toks[j], '=')) {
+          const start = j + 1;
           let depth = 0;
           while (j < close) {
             const d = toks[j];
@@ -755,15 +900,23 @@ class Builder {
             else if (depth === 0 && isOp(d, ',')) break;
             j++;
           }
+          if (start < j) {
+            const fallback = { start: toks[start].s, end: toks[j - 1].e };
+            for (const binding of [...names.slice(firstName), ...(objects?.slice(firstObject) ?? [])]) {
+              const key = binding.path[path.length];
+              if (typeof key === 'string' || typeof key === 'number') binding.path[path.length] = { key, default: fallback };
+            }
+          }
         }
       }
+      if (slotStart !== undefined) slots.push({ start: slotStart, end: toks[close]?.s ?? this.src.length });
       return { names, next: close + 1 };
     }
     return { names, next: k + 1 };
   }
 
   /** Parameters between the parens at `open` and `close`. */
-  parseParams(open, close) {
+  parseParams(open, close, lambdaAt) {
     const toks = this.tokens;
     const params = [];
     const syms = [];
@@ -775,11 +928,13 @@ class Builder {
       const a = toks[segStart], b = toks[end - 1];
       const label = this.text(a.s, b.e);
       let names = [];
+      const objects = [];
       let after = segStart;
       const rest = isOp(a, '...');
       if (rest) { const n = toks[segStart + 1]; if (n && n.t === 'id') names = [{ t: n, path: [] }]; after = segStart + 2; }
       else if (isKw(a, 'self') && isOp(toks[segStart + 1], '.') && isName(toks[segStart + 2])) { names = [{ t: toks[segStart + 2], path: [] }]; after = segStart + 3; }
-      else { const r = this.readPatternP(segStart, end); names = r.names; after = r.next; }
+      else { const r = this.readPatternP(segStart, end, [], objects); names = r.names; after = r.next; }
+      const pattern = (isOp(a, '[') || isOp(a, '{')) && after > segStart ? this.text(a.s, toks[after - 1].e) : undefined;
       let annotation, annotationStart;
       let def;
       if (isOp(toks[after], ':') && after < end) {
@@ -789,13 +944,17 @@ class Builder {
         after = ann.end;
       }
       if (isOp(toks[after], '=') && after + 1 < end) def = { start: toks[after + 1].s, end: toks[end - 1].e };
-      const single = names.length === 1 && !isOp(a, '[') && !isOp(a, '{');
+      const single = names.length === 1 && !pattern;
       const index = params.length;
-      params.push({ name: single ? names[0].t.v : label, label, annotation, annotationStart, default: def, rest: rest || undefined });
+      const lambda = lambdaAt === undefined ? undefined : { at: lambdaAt, index };
+      const param = { name: single ? names[0].t.v : pattern ?? label, label, annotation, annotationStart, default: def, rest: rest || undefined, pattern };
+      params.push(param);
+      const input = { annotation, annotationStart, value: def, lambda };
+      for (const object of objects) this.objectBindings.push({ ...object, input });
       for (const n of names) {
         syms.push(this.mkSym(n.t.v, 'parameter', n.t, n.t.s, `(parameter) ${single ? label : n.t.v}`, {
-          paramIndex: index, annotation: single ? annotation : undefined, annotationStart: single ? annotationStart : undefined,
-          default: single ? def : undefined, path: single ? undefined : n.path, rest: rest || undefined,
+          paramIndex: index, lambda, annotation, annotationStart, default: single ? def : undefined,
+          path: single ? undefined : n.path, param: single ? undefined : param, rest: rest || undefined,
         }));
       }
     };
@@ -807,6 +966,16 @@ class Builder {
       else if (t.v === ',' && depth === 0) { flush(j); segStart = j + 1; }
     }
     flush(close);
+    if (syms.length && toks[close]) {
+      const start = toks[open].e, end = toks[close].s;
+      const children = this.scope.children;
+      const nested = children.filter((child) => child.start >= start && child.end <= end);
+      /** @type {Scope} */
+      const header = { kind: 'params', start, end, parent: this.scope, symbols: syms, children: nested };
+      for (const child of nested) child.parent = header;
+      this.scope.children = children.filter((child) => !nested.includes(child));
+      this.scope.children.push(header);
+    }
     return { params, syms };
   }
 
@@ -814,7 +983,8 @@ class Builder {
   letDecl(kw) {
     const toks = this.tokens;
     const exported = isKw(toks[this.i - 1], 'export');
-    const { names, next } = this.readPatternP(this.i + 1);
+    const objects = [];
+    const { names, next } = this.readPatternP(this.i + 1, undefined, [], objects);
     let j = next;
     let annotation, annotationStart;
     if (isOp(toks[j], ':')) {
@@ -830,13 +1000,14 @@ class Builder {
       stmtEnd = Math.max(stmtEnd, init.end);
     }
     const detail = this.text(kw.s, this.lineEnd(kw.s)).slice(0, 120);
-    const single = names.length === 1 && names[0].path.length === 0;
+    const input = { annotation, annotationStart, value: init, immutable: kw.v === 'let' };
+    for (const object of objects) this.objectBindings.push({ ...object, input });
     for (const n of names) {
       this.addSym(this.mkSym(n.t.v, kw.v === 'let' ? 'constant' : 'variable', n.t, exported ? toks[this.i - 1].s : kw.s, detail, {
-        exported, declEnd: stmtEnd, init, annotation: single ? annotation : undefined, annotationStart: single ? annotationStart : undefined, path: single ? undefined : n.path,
+        exported, declEnd: stmtEnd, init, annotation, annotationStart, path: n.path.length ? n.path : undefined,
       }));
     }
-    this.i = Math.max(next, this.i + 1);
+    this.i = Math.max(j, this.i + 1);
   }
 
   fnDecl() {
@@ -861,7 +1032,7 @@ class Builder {
       return;
     }
     const close = this.matchClose(j);
-    const { params, syms } = this.parseParams(j, close);
+    const { params, syms } = this.parseParams(j, close, nameTok ? undefined : kw.s);
     const tpText = tp ? this.text(tp.range.start, tp.range.end) : '';
     const sig = `${nameTok ? nameTok.v : 'fn'}${tpText}(${params.map((p) => p.label).join(', ')})`;
     let sym;
@@ -874,14 +1045,14 @@ class Builder {
     } else if (tp) {
       for (const t of tp.syms) syms.push(t); // anonymous `fn[T](...)`: visible in the body
     }
-    this.functionBody(close + 1, sym, syms, params);
+    this.functionBody(close + 1, sym, syms);
   }
 
   /** After a parameter list: optional return type, then `=> expr`, `{ block }` or a foreign block. */
-  functionBody(j, sym, syms, params) {
+  functionBody(j, sym, syms) {
     const toks = this.tokens;
     if (isOp(toks[j], ':') || isOp(toks[j], '->')) {
-      const ann = this.skipAnnotation(j + 1, ['=>', '{']);
+      const ann = this.skipAnnotation(j + 1, ['=>', '{', ';']);
       if (sym && ann.text) { sym.detail += ` -> ${ann.text}`; sym.annotation = ann.text; sym.annotationStart = ann.start; }
       j = ann.end;
     }
@@ -900,10 +1071,15 @@ class Builder {
       }
       // the Krasl parameters are locals of the foreign body
       this.pushScope('block', body.s, undefined, syms).fn = true;
-      this.foreign(body, false, { name: sym ? sym.name : 'f', params: params.map((p) => p.name) });
+      this.foreign(body, false, { name: sym ? sym.name : 'f', params: syms.filter((s) => s.kind === 'parameter').map((s) => s.name) });
       this.popScope(body.e);
       this.i = j + 1;
     } else {
+      if (sym && sym.annotation && isOp(body, ';')) {
+        sym.overloadSignature = true;
+        sym.declEnd = body.e;
+        this.symbols.push(...syms);
+      }
       this.i = j;
     }
   }
@@ -1002,14 +1178,14 @@ class Builder {
           }
         }
       }
-      this.functionBody(close + 1, sym, syms, params);
+      this.functionBody(close + 1, sym, syms);
       return true;
     }
     if (accessor) {
       const sym = this.mkSym(nameTok.v, 'property', nameTok, start.s, `${accessor} ${owner}.${nameTok.v}`, { isStatic, hoisted: true });
       cls.children.push(sym);
       this.symbols.push(sym);
-      this.functionBody(j + 1, sym, [], []);
+      this.functionBody(j + 1, sym, []);
       return true;
     }
     const after = toks[j + 1];
@@ -1062,6 +1238,8 @@ class Builder {
     }
     if (isOp(toks[j], '{') && !toks[j].nl) {
       const close = this.matchClose(j);
+      const module = this.mkSym(spec, 'import', { s: specTok.s, e: specEnd }, kw.s, detail, { use: use(null) });
+      this.importLists.push({ start: toks[j].e, end: toks[close].s, module });
       let k = j + 1;
       while (k < close) {
         const n = toks[k];
@@ -1092,11 +1270,13 @@ class Builder {
   forDecl() {
     const toks = this.tokens;
     const kw = toks[this.i];
-    const r1 = this.readPatternP(this.i + 1);
+    const firstObjects = [], secondObjects = [];
+    const r1 = this.readPatternP(this.i + 1, undefined, [], firstObjects);
     let names = r1.names.map((n) => ({ ...n, mode: 'elem'  }));
     let j = r1.next;
-    if (isOp(toks[j], ',')) {
-      const r2 = this.readPatternP(j + 1);
+    const paired = isOp(toks[j], ',');
+    if (paired) {
+      const r2 = this.readPatternP(j + 1, undefined, [], secondObjects);
       names = [...names.map((n) => ({ ...n, mode: 'key'  })), ...r2.names.map((n) => ({ ...n, mode: 'value'  }))];
       j = r2.next;
     }
@@ -1113,6 +1293,11 @@ class Builder {
       e++;
     }
     const iterRange = e > j + 1 ? { start: toks[j + 1].s, end: toks[e - 1].e } : undefined;
+    if (iterRange) {
+      const mode = paired ? 'key' : 'elem';
+      for (const object of firstObjects) this.objectBindings.push({ ...object, input: { iter: { ...iterRange, mode } } });
+      for (const object of secondObjects) this.objectBindings.push({ ...object, input: { iter: { ...iterRange, mode: 'value' } } });
+    }
     const syms = names.map((n) => this.mkSym(n.t.v, 'variable', n.t, kw.s, `(loop) ${n.t.v}`, {
       iter: iterRange ? { ...iterRange, mode: n.mode } : undefined, path: n.path.length ? n.path : undefined,
     }));
@@ -1133,16 +1318,38 @@ class Builder {
     if (mode === 'block') { start = this.src.indexOf('{', t.s + tag.length) + 1; end = t.e - 1; }
     else if (mode === 'line') { start = t.s + tag.length + 1; end = t.e; }
     else { start = t.s + tag.length + 1; end = Math.max(start, t.e - 1); }
-    this.regions.push({ lang: t.v.lang, tag, jsx: !!t.v.jsx, mode, start, end, tokStart: t.s, tokEnd: t.e, fn });
+    const region = { lang: t.v.lang, tag, jsx: !!t.v.jsx, mode, start, end, tokStart: t.s, tokEnd: t.e, fn };
+    this.regions.push(region);
     if (!statement || mode === 'inline' || fn) return;
     // names defined at the top level of a statement-level block flow back into Krasl
-    let names = [];
-    try { names = [...definedNames(t.v.lang, t.v.code)]; } catch { names = []; }
+    let names = new Set();
+    try { names = new Set(definedNames(t.v.lang, t.v.code)); } catch { /* malformed native code */ }
     const body = this.src.slice(start, end);
     for (const name of names) {
       const m = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).exec(body);
       const at = m ? start + m.index : t.s;
-      this.addSym(this.mkSym(name, 'foreign', { s: at, e: at + name.length }, t.s, `(${t.v.lang}) ${name}`, { lang: t.v.lang, declEnd: t.e }));
+      this.addSym(this.mkSym(name, 'foreign', { s: at, e: at + name.length }, t.s, `(${t.v.lang}) ${name}`, { lang: t.v.lang, foreignRegion: region, declEnd: t.e }));
+    }
+    const addType = (name, offset) => {
+      if (names.has(name)) return;
+      names.add(name);
+      const at = start + offset;
+      this.addSym(this.mkSym(name, 'foreign', { s: at, e: at + name.length }, t.s, `(${region.lang} type) ${name}`, {
+        lang: region.lang, foreignRegion: region, declEnd: t.e, hoisted: true,
+      }));
+    };
+    if (region.lang === 'ts' || region.lang === 'py') {
+      const { tokens } = scanForeign(region.lang, body, 0, { jsx: region.jsx });
+      for (let i = 0; i + 2 < tokens.length; i++) {
+        const [keyword, name, after] = tokens.slice(i, i + 3);
+        const type = keyword.v === 'type' && ['=', '[', '<'].includes(after.v);
+        const iface = region.lang === 'ts' && keyword.v === 'interface' && ['{', '<', 'extends'].includes(after.v);
+        if (!keyword.depth && !keyword.interp && name.t === 'id' && (type || iface)) addType(name.v, name.s);
+      }
+    } else if (region.lang === 'lua') {
+      for (const match of body.matchAll(/^[ \t]*---[ \t]*@(?:alias|class)[ \t]+([A-Za-z_]\w*)/gm)) {
+        addType(match[1], match.index + match[0].length - match[1].length);
+      }
     }
   }
 
@@ -1229,7 +1436,7 @@ class Builder {
       const next = toks[k + 1];
       if (t.t === 'op') {
         if (t.v === '(' || t.v === '[' || t.v === '{') {
-          const call = t.v === '(' && !!prev && !t.nl && !this.paramParens.has(k) && !isKw(toks[k - 2], 'fn') &&
+          const call = t.v === '(' && !!prev && !t.nl && !inAnnotation(t.s) && !this.paramParens.has(k) && !isKw(toks[k - 2], 'fn') &&
             (prev.t === 'id' || isOp(prev, ')') || isOp(prev, ']') || isKw(prev, 'super') || isKw(prev, 'self') || (isOp(prev, '?.') && !!toks[k - 2] && (toks[k - 2].t === 'id' || isOp(toks[k - 2], ')') || isOp(toks[k - 2], ']'))));
           stack.push({ ch: t.v, call });
           if (call) this.recordCall(k);
@@ -1240,10 +1447,10 @@ class Builder {
       }
       if (t.t !== 'id') continue;
       if (prev && prev.t === 'op' && (prev.v === '.' || prev.v === '?.')) {
-        if (inAnnotation(t.s)) continue; // `np.ndarray` in a type
         this.members.push({
           name: t.v, start: t.s, end: t.e, dot: prev.s, objStart: this.chainStart(k - 2),
           write: !!next && next.t === 'op' && ASSIGN_OPS.has(next.v),
+          type: inAnnotation(t.s) || undefined,
         });
         continue;
       }
@@ -1334,7 +1541,7 @@ class Builder {
   recordCall(k) {
     const toks = this.tokens;
     // `f?.(x)`: the callee is the token before `?.`
-    const ci = isOp(toks[k - 1], '?.') ? k - 2 : k - 1;
+    const { ci, optional, typeArgs } = callHead(toks, k);
     const prev = toks[ci];
     const close = this.matchClose(k);
     const args = [];
@@ -1362,7 +1569,8 @@ class Builder {
       calleeEnd: prev.e,
       dotted,
       objStart: dotted ? this.chainStart(ci - 2) : prev.s,
-      optional: ci === k - 2 || undefined,
+      optional: optional || undefined,
+      typeArgs,
       open: toks[k].s,
       close: toks[close].e,
       args,
@@ -1398,6 +1606,20 @@ export function matchOpenBackIn(toks, k) {
   return 0;
 }
 
+function callHead(toks, open) {
+  const optional = isOp(toks[open - 1], '?.');
+  let ci = open - (optional ? 2 : 1);
+  let typeArgs;
+  if (isOp(toks[ci], ']')) {
+    const start = matchOpenBackIn(toks, ci);
+    if (isOp(toks[start - 1], '::')) {
+      typeArgs = { start: toks[start].s, end: toks[ci].e };
+      ci = start - 2;
+    }
+  }
+  return { ci, optional, typeArgs };
+}
+
 /** Start offset of the postfix chain whose last token is at index j (`a.b(c)[0]`). */
 export function chainStartIn(toks, j) {
   let k = j;
@@ -1405,10 +1627,11 @@ export function chainStartIn(toks, j) {
     const t = toks[k];
     if (t.t === 'op' && (t.v === ')' || t.v === ']')) {
       const o = matchOpenBackIn(toks, k);
-      const p = toks[o - 1];
+      const h = t.v === ')' ? callHead(toks, o).ci : o - 1;
+      const p = toks[h];
       const chained = !!p && !toks[o].nl && (p.t === 'id' || p.t === 'str' || p.t === 'tmpl' || isKw(p, 'self') || isKw(p, 'super') || isOp(p, ')') || isOp(p, ']'));
       if (!chained) return toks[o].s;
-      k = o - 1;
+      k = h;
       continue;
     }
     const p = toks[k - 1];
@@ -1446,9 +1669,12 @@ function scopeAtRoot(root, off) {
 function resolveFrom(root, name, off, anyOrder = false) {
   let crossed = anyOrder; // inside a function body: outer names declared later are visible too
   for (let s = scopeAtRoot(root, off); s; s = s.parent) {
+    // Parameter bindings are visible in default expressions. The annotations
+    // continue to resolve their type names in the enclosing scope.
+    if (anyOrder && s.kind === 'params') continue;
     for (let k = s.symbols.length - 1; k >= 0; k--) {
       const sym = s.symbols[k];
-      if (sym.name === name && (crossed || sym.hoisted || sym.kind === 'parameter' || sym.start <= off)) return sym;
+      if (!sym.overloadSignature && sym.name === name && (crossed || sym.hoisted || sym.kind === 'parameter' || sym.start <= off)) return sym;
     }
     if (s.fn) crossed = true;
   }
@@ -1458,6 +1684,23 @@ function resolveFrom(root, name, off, anyOrder = false) {
 /** The declaration a name in a type refers to (any declaration order). */
 export function resolveType(a, name, off) {
   return resolveFrom(a.root, name, off, true) ?? undefined;
+}
+
+/** @param {Scope} scope @returns {Map<string, Sym>} */
+export function exportedSymbols(scope) {
+  const symbols = new Map();
+  for (const s of scope.symbols) if (s.exported && !s.overloadSignature) symbols.set(s.name, s);
+  for (const [as, name] of scope.exportNames ?? []) {
+    const sym = scope.symbols.find((s) => s.name === name && !s.overloadSignature);
+    if (sym) symbols.set(as, sym);
+  }
+  return symbols;
+}
+
+/** @param {Sym} sym @returns {Map<string, Sym>} */
+export function namespaceSymbols(sym) {
+  if (sym.kind === 'enum') return new Map(sym.children.map((s) => [s.name, s]));
+  return sym.kind === 'namespace' && sym.body ? exportedSymbols(sym.body) : new Map();
 }
 
 /** @param {string} text @param {{ languageRegistry?: import('../language.js').LanguageRegistry }} [options] */
@@ -1481,12 +1724,14 @@ export function analyze(text, { languageRegistry } = {}) {
   return {
     src, languageRegistry, lineStarts, tokens: b.tokens, root: b.root, symbols: b.symbols, regions: b.regions, strings: b.strings, interps: b.interps,
     refs: b.refs, members: b.members, calls: b.calls, refsBySym, comments: b.commentList, annotations: b.annotations,
+    typePositions: b.typePositions, objectBindings: b.objectBindings, importLists: b.importLists,
   };
 }
 
 /** The declaration whose name is at `off`, or the declaration referenced there. */
 export function symbolAt(a, off) {
   for (const s of a.symbols) if (s.start <= off && off <= s.end && s.end > s.start && a.src.slice(s.start, s.end) === s.name) return { sym: s };
+  for (const s of a.symbols) if (s.importedName && s.importedName.start <= off && off <= s.importedName.end) return { sym: s };
   const r = refAt(a, off);
   if (r && r.sym) return { sym: r.sym, ref: r };
   return undefined;
@@ -1540,7 +1785,7 @@ export function visibleSymbols(a, off) {
   for (let s = scopeAt(a, off); s; s = s.parent) {
     for (let k = s.symbols.length - 1; k >= 0; k--) {
       const sym = s.symbols[k];
-      if (seen.has(sym.name)) continue;
+      if (sym.overloadSignature || seen.has(sym.name)) continue;
       if (!(crossed || sym.hoisted || sym.kind === 'parameter' || sym.start <= off)) continue;
       seen.add(sym.name);
       out.push(sym);
@@ -1629,7 +1874,7 @@ export function wordAt(a, off) {
 export function classMembers(a, cls, seen = new Set()) {
   if (seen.has(cls)) return [];
   seen.add(cls);
-  const out = [...cls.children];
+  const out = cls.children.filter((s) => !s.overloadSignature);
   if (cls.superName) {
     const sup = a.symbols.find((s) => s.kind === 'class' && s.name === cls.superName);
     if (sup) for (const m of classMembers(a, sup, seen)) if (!out.some((o) => o.name === m.name)) out.push(m);
@@ -1656,10 +1901,11 @@ export function callContext(a, off) {
     else if (t.v === '(' || t.v === '[' || t.v === '{') {
       if (depth === 0) {
         if (t.v !== '(') return undefined;
-        const callee = toks[k - 1];
+        const { ci } = callHead(toks, k);
+        const callee = toks[ci];
         if (!callee || callee.t !== 'id') return undefined;
         let object;
-        if (isOp(toks[k - 2], '.') && isName(toks[k - 3])) object = String(toks[k - 3].v);
+        if (isOp(toks[ci - 1], '.') && isName(toks[ci - 2])) object = String(toks[ci - 2].v);
         // named argument in the current segment: `f(a, sep=|`
         let namedArg;
         const first = toks[(segStart >= 0 ? segStart : k) + 1];

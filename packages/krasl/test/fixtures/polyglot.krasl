@@ -30,3 +30,45 @@ let total = js { [1, 2, 3].reduce((s, x) => s + x, 0) }
 print(total)
 let viaPy = py> jsTriple(11)
 print(viaPy)
+
+# annotated native values and functions crossing multiple runtimes
+py {
+  from typing import Callable, TypedDict
+  class Result(TypedDict):
+      name: str
+      score: int
+  class Item:
+      def __init__(self, name: str):
+          self.name = name
+  def describe(item: Item, score: Callable[[int], int]) -> Result:
+      return {"name": item.name, "score": score(10)}
+}
+lua {
+  ---@param score integer
+  ---@return integer
+  function add_two(score) return score + 2 end
+}
+r {
+  #' @param score numeric
+  #' @returns character
+  render <- function(score) as.character(score)
+}
+ts {
+  interface Message { name: string; score: number }
+  function format(result: Message, score: string): string {
+    return result.name + ": " + score
+  }
+}
+let item: Item = Item("Ada")
+let result: Result = describe(item, add_two)
+let message: Message = result
+let text = lua> format(message, render(message.score))
+print(text)
+
+fn summarize({name, score = 12}: {name: str, score?: int}) py {
+  return name + "=" + str(score)
+}
+let duplicate = fn([number, ...tail]: [int, int]) lua {
+  return number + tail[1]
+}
+print(summarize({name: "Ada"}), duplicate([6, 7]))

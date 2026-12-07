@@ -1,6 +1,6 @@
 # Type system
 
-Krasl has an optional, gradual type system modelled on TypeScript's. You add types where they help, and the checker infers the rest. Types are checked by `krasl check`, by the VS Code extension as you type, and by the MCP server's `krasl_check` tool. The compiler erases them, so they cost nothing at runtime and never change what a program does.
+Krasl has an optional, gradual type system modelled on TypeScript's. You add types where they help, and the checker infers the rest. Types are checked by `krasl check`, by the VS Code extension as you type, and by the MCP server's `krasl_check` tool. The compiler erases annotations, type arguments, and overload signatures. Enums and namespaces create runtime values, and decorators run when their declarations are evaluated.
 
 ```krasl
 type Shape = {kind: "circle", r: num} | {kind: "square", side: num}
@@ -21,7 +21,7 @@ let who: Named = {name: "Ada"}
 print(area({kind: "square", side: 2}), n ?? 0, who.name.upper())
 ```
 
-Code without annotations is still checked through inference: `let xs = [1, 2]` is a `list[int]`, and calling `xs.nope()` is an error. Anything dynamic (values from Python, R, Lua or JavaScript, parsed JSON, unannotated parameters) is `any`, so the checker never guesses about it.
+Code without annotations is still checked through inference: `let xs = [1, 2]` is a `list[int]`, and calling `xs.nope()` is an error. Dynamic values with no usable type information, such as unannotated foreign values or parsed JSON, can still be used.
 
 ## Checking
 
@@ -59,6 +59,9 @@ Code without annotations is still checked through inference: `let xs = [1, 2]` i
 | `constraint` / `type-args` | a type argument outside its constraint / the wrong number of type arguments |
 | `unknown-type` / `value-as-type` / `type-as-value` | a type name that does not exist / a value used as a type / a type used as a value |
 | `type-import` | a type imported without `type` (see [Modules](#modules)) |
+| `unknown-export` | a name absent from the module's known exports |
+| `no-overload` / `overload-implementation` | no public signature matches a call / an implementation is incompatible with a declared signature |
+| `decorator` | a decorator cannot accept or return the declaration's type |
 | `tuple-index` | an index past the end of a tuple |
 
 ## Annotations
@@ -82,6 +85,16 @@ class Account {
 ```
 
 A parameter with a default value and no annotation takes the default's type (`k = 2` accepts any number). Unannotated parameters are `any`, except in lambdas passed to a typed parameter or method (`xs.map(x => ...)`, or `apply(2, n => n * 2)` with `apply(x: T, f: fn(T) -> U)`), where they take the parameter's type.
+
+An annotation on a destructured parameter or declaration supplies the types of its individual bindings, including renamed, nested, and rest bindings. Defaults apply when a property or element is missing. An explicit `nil` still reaches the binding.
+
+```krasl
+type Options = {code: str, lang?: str, runnable?: bool}
+fn render({code, lang = "krasl", runnable = nil}: Options) => code.trim()
+# code and lang have type str. runnable has type bool?.
+let [name, count, ...flags] = ["items", 3, true]
+# name has type str, count has type int, and flags has type [bool].
+```
 
 A function declared `-> nil` returns nothing useful: its last expression is not checked against `nil`, like TypeScript's `void`.
 
@@ -182,7 +195,64 @@ let p: Pair[int] = [1, 2]
 class IntBox extends Box[int] {}   # type arguments of a base class
 ```
 
-Type arguments of calls are inferred from the arguments. Krasl has no syntax for explicit type arguments at a call (`f[int](x)` would be indexing), so annotate the result instead: `let xs: list[int] = []`. An argument that breaks a constraint is checked against the constraint itself (`longest(1, 2)` is an error).
+Calls infer type arguments from their arguments by default. Use `::[T]` to supply them explicitly. This works for functions, methods, and constructors. Omitted trailing type arguments use their declared defaults. Ordinary bracket indexing still works in expressions such as `handlers[key](event)`.
+
+```krasl
+let item = first::[int]([3, 1, 2])
+let label = Box::[int](3).map::[str](n => str(n))
+let same = new Box::[int](value=3)
+```
+
+## Overloads
+
+Place semicolon-terminated signatures immediately above their implementation. Each signature has an explicit return type. Krasl checks calls against the signatures in declaration order and uses the return type of the first match. An exported overload group has `export` on each signature and the implementation.
+
+```krasl
+fn convert(value: str) -> int;
+fn convert(value: int) -> str;
+fn convert(value: str | int) -> str | int {
+  if value is str { int(value) } else { str(value) }
+}
+
+let n = convert("12")             # int
+let text = convert(12)            # str
+```
+
+Class methods and initializers can also have overloads. Keep parameter names consistent across signatures and the implementation so keyword calls bind to the same parameters. In an interface or object type, repeat the method name to declare its overloads.
+
+## Enums and namespaces
+
+An enum creates a read-only object whose members have integer or string literal values. Integer numbering starts at zero and continues after an explicitly assigned integer. Give a member an explicit value after a string member. The enum name in a type denotes the union of its member values, and a qualified member name denotes a single literal type.
+
+```krasl
+enum Priority { Low, Medium = 3, High }
+enum Status { Open = "open", Closed = "closed" }
+let current: Status = Status.Open
+```
+
+A namespace groups declarations under a name. Use `export` inside the namespace to expose a declaration. Exported types can be used in annotations, and exported runtime bindings can be read as properties. Namespaces can be nested or exported from a module.
+
+```krasl
+export namespace Geo {
+  export type Point = {x: num, y: num}
+  export fn origin() -> Point => {x: 0, y: 0}
+}
+
+let p: Geo.Point = Geo.origin()
+```
+
+## Decorators
+
+Put `@expression` on its own line before a function, class, method, or accessor. The expression produces a callable that receives the declaration's function or class and returns a compatible replacement. Stacked decorator expressions evaluate from top to bottom, and their callables apply from bottom to top.
+
+```krasl
+fn twice(f: fn(int) -> int) -> fn(int) -> int => x => f(f(x))
+
+@twice
+fn increment(n: int) -> int => n + 1
+
+print(increment(3))               # 5
+```
 
 ## Type operators
 
@@ -279,14 +349,38 @@ let p: Point = {x: 3, y: 4}
 
 Imports with only `type` names are removed from the output entirely. Types can be re-exported with `export { Point }`.
 
-Types written in TypeScript files can be named the same way, `use ts "./types.ts" { type User }`. The checker doesn't read `.d.ts` or `.ts` declarations yet, so such types are `any`.
+## Types from other languages
+
+The CLI, VS Code, and `checkFile` read foreign declarations without executing module code. Import a type by name with `use py "./catalog.py" { type Row, load }`, or use a module alias and refer to `catalog.Row`. When a class has a runtime constructor, a regular import can be used as a type and as a value.
+
+| Language | Type information Krasl reads |
+|---|---|
+| TypeScript and JavaScript | Source and declaration exports, JavaScript JSDoc, and types inferred by TypeScript. Resolution uses the nearest `tsconfig.json` when available. TypeScript's `number` maps to `num`. |
+| Python | Annotations in `.py` and `.pyi`, with the stub preferred when both exist. Ordinary classes retain their identity and `TypedDict` records are structural. Function annotations can describe callbacks, keyword arguments and return values. |
+| Lua | LuaCATS `@class`, `@field`, `@alias`, `@type`, `@param` and `@return` annotations. Lua table shapes are structural. Krasl reads the first return value. |
+| R | Roxygen `@param` and `@return` annotations with recognizable type names, and S4 classes whose slots appear in `setClass`. An annotation such as `numeric vector` maps to `num | list[num]` because the bridge unwraps length-one vectors. |
+
+Types describe the values Krasl actually receives. A Python `TypedDict` can satisfy a matching TypeScript interface, while an annotated Python class parameter requires an instance of that class or a subclass. Checkers can use annotations on declarations inside embedded blocks, and a single embedded call to a known binding can carry its signature and return type. Complex native expressions and annotations that Krasl cannot translate remain dynamic. Standalone `checkSource` needs a host to resolve files.
+
+### Declaring a dynamic library
+
+For a library with missing or incomplete annotations, place a Krasl declaration file alongside the native module. A file named `catalog.py.d.krasl` or `catalog.d.krasl` can describe `use py "./catalog.py"`. The same convention works for the other language tags, including package names such as `use r stats` with a project-local `stats.d.krasl`. The declaration file takes precedence for type checking, and the runtime loads the original module.
+
+```krasl
+# catalog.py.d.krasl
+export type Row = {name: str, score: num}
+export let load: fn(id: int) -> Row
+
+# main.krasl
+use py "./catalog.py" { type Row, load }
+let row: Row = load(2)
+```
 
 ## Compared with TypeScript
 
 The model is TypeScript's: structural typing, unions and intersections, literal types, generics with constraints and defaults, `keyof` / `typeof` / indexed access, conditional types with `infer`, mapped types, utility types, control-flow narrowing, `as` / `satisfies` / `!`, `readonly`, and `implements`. The differences:
 
-- Generic arguments use brackets: `list[int]`, `Box[T]`, `fn first[T](...)`.
+- Generic arguments use brackets: `list[int]`, `Box[T]`, `fn first[T](...)`, and `first::[int](...)`.
 - Numbers come in three types: `int`, `float` and `num` (TypeScript has `number` only).
 - `nil` covers both `null` and `undefined`, and `T?` means `T | nil`.
-- There are no type arguments at call sites, and no enums, namespaces, overloads, decorators or declaration files.
-- Values that come from other languages are `any`.
+- Krasl decorators take a single value and return its replacement. Krasl enum members are literal values, and a namespace is declared in a single block.

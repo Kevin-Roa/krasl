@@ -1,11 +1,7 @@
 // Shared shapes of the docs site.
 //
-// The site is written in Krasl, whose type annotations (`fn f(page: DocPage) -> Element`) are
-// erased by the compiler: Krasl has no type checker and no type-alias declarations. So the shapes
-// those annotations name live here, in TypeScript, where `tsc` (npm run typecheck) checks that they
-// are well-formed, and scripts/check-krasl-types.mjs checks that every annotation in src/**/*.krasl
-// only names types that exist (a Krasl builtin, a platform type, or an export of this file) and that
-// every Krasl function declaration is fully annotated. Values are not checked against the shapes.
+// Both TypeScript and Krasl use these declarations. The site checks this file with tsc and
+// checks the Krasl source against the imported types in scripts/check-krasl-types.mjs.
 //
 // Krasl's own type names (str, num, int, float, bool, list[T], dict[K, V], set[T], fn(A) -> B, nil,
 // any) are spelled the Krasl way in .krasl files; the aliases below say what they mean in TS terms.

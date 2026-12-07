@@ -49,6 +49,9 @@
           "include": "#type-declarations"
         },
         {
+          "include": "#type-arguments"
+        },
+        {
           "include": "#annotations"
         },
         {
@@ -1143,6 +1146,20 @@
         }
       ]
     },
+    "type-arguments": {
+      "begin": "(::)\\[",
+      "end": "\\]",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.type-arguments.krasl"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#type-expr"
+        }
+      ]
+    },
     "annotations": {
       "patterns": [
         {
@@ -1247,6 +1264,25 @@
     },
     "declarations": {
       "patterns": [
+        {
+          "match": "(?<![.$\\w])(enum|namespace)\\s+([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)(?=\\s*\\{)",
+          "captures": {
+            "1": {
+              "name": "storage.type.krasl"
+            },
+            "2": {
+              "name": "entity.name.type.krasl"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.decorator.krasl"
+            }
+          }
+        },
         {
           "match": "\\b(fn)\\s+([A-Za-z_\\x{00C0}-\\x{FFFF}][A-Za-z0-9_\\x{00C0}-\\x{FFFF}]*)",
           "captures": {
