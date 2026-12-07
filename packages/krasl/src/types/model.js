@@ -110,6 +110,9 @@ function key(t) {
     case 'lit': return `lit:${t.base}:${String(t.v)}`;
     case 'tparam': return `tp:${t.name}:${idOf(t.id)}`;
     case 'instance': case 'class': return `${t.k}:${idOf(t.sym)}:${(t.args ?? []).map(key).join(',')}`;
+    case 'namespace': return `namespace:${idOf(t.sym)}`;
+    case 'dict': return t.alias?.name === 'JSX.Element' ? `jsx:${showExpanded(t)}` : `dict:${show(t)}`;
+    case 'foreignInstance': return `foreign:${idOf(t.declaration)}:${(t.args ?? []).map(key).join(',')}`;
     case 'any': return t.name ? `any:${t.name}` : 'any';
     case 'int': case 'float': case 'num': case 'str': case 'bool': case 'nil': case 'bigint': case 'range':
     case 'unknown': case 'top': case 'never':
@@ -276,10 +279,14 @@ export function subst(t, map, depth = 0) {
         ...t,
         params: t.params ? t.params.map((p) => (p.type ? { ...p, type: subst(p.type, m, depth + 1) } : p)) : null,
         ret: () => subst(orig(), m, depth + 1),
-        tparams: t.tparams?.map((p) => ({ ...p, bound: p.bound ? subst(p.bound, m, depth + 1) : undefined })),
+        tparams: t.tparams?.map((p) => ({ ...p, bound: p.bound ? subst(p.bound, m, depth + 1) : undefined, def: p.def ? subst(p.def, m, depth + 1) : undefined })),
+        overloads: t.overloads?.map((f) => /** @type {typeof f} */ (subst(f, m, depth + 1))),
       };
     }
     case 'instance': case 'class': return t.args ? { ...t, args: t.args.map(s) } : t;
+    case 'foreignInstance':
+      if (!t.args?.length) return t;
+      return { ...t, args: t.args.map(s), fields: () => new Map([...t.fields()].map(([name, type]) => [name, s(type)])), bases: t.bases ? () => (t.bases?.() ?? []).map(s) : undefined };
     case 'js': return t.args ? { ...t, args: t.args.map(s) } : t;
     case 'union': return union(...t.of.map(s));
     case 'inter': return intersect(...t.of.map(s));
@@ -302,7 +309,7 @@ export function mentionsTparam(t, ids, depth = 0) {
       if (t.params?.some((p) => p.type && m(p.type))) return true;
       try { return m(t.ret()); } catch { return false; }
     }
-    case 'instance': case 'class': case 'js': return !!t.args?.some(m);
+    case 'instance': case 'foreignInstance': case 'class': case 'js': return !!t.args?.some(m);
     case 'union': case 'inter': return t.of.some(m);
     case 'deferred': return true;
     default: return false;
@@ -315,8 +322,25 @@ const IDENT = /^[A-Za-z_$][\w$]*$/;
 
 /** @param {Type} t @param {number} [depth] @returns {string} */
 export function show(t, depth = 0) {
+  return formatType(t, depth, null);
+}
+
+/** @param {Type} t @param {number} depth @param {Set<Type> | null} expanded @returns {string} */
+function formatType(t, depth, expanded) {
   if (!t) return 'unknown';
-  if (t.alias) return t.alias.args?.length && depth < 3 ? `${t.alias.name}[${t.alias.args.map((a) => show(a, depth + 1)).join(', ')}]` : t.alias.name;
+  if (expanded) {
+    if (expanded.has(t) || depth > 5) return t.alias?.name ?? (t.k === 'ref' ? t.name : '…');
+    expanded.add(t);
+    try { return formatTypeBody(t, depth, expanded); }
+    finally { expanded.delete(t); }
+  }
+  return formatTypeBody(t, depth, null);
+}
+
+/** @param {Type} t @param {number} depth @param {Set<Type> | null} expanded @returns {string} */
+function formatTypeBody(t, depth, expanded) {
+  const show = (type, nextDepth) => formatType(type, nextDepth, expanded);
+  if (t.alias && !expanded) return t.alias.args?.length && depth < 3 ? `${t.alias.name}[${t.alias.args.map((a) => show(a, depth + 1)).join(', ')}]` : t.alias.name;
   switch (t.k) {
     case 'any': return t.name ?? 'any';
     case 'unknown': case 'top': return 'unknown';
@@ -335,7 +359,7 @@ export function show(t, depth = 0) {
       const val = t.value && t.value.k !== 'unknown' ? show(t.value, depth + 1) : '';
       const keyT = t.key && t.key.k !== 'str' ? show(t.key, depth + 1) : 'str';
       if (!t.fields || t.fields.size === 0) return val ? `dict[${keyT}, ${val}]` : t.decl && !t.open ? '{}' : 'dict';
-      if (depth > 2) return '{…}';
+      if (depth > (expanded ? 4 : 2)) return '{…}';
       const entries = [...t.fields].slice(0, 8).map(([k, v]) => {
         const name = IDENT.test(k) ? k : JSON.stringify(k);
         return `${t.ro?.has(k) ? 'readonly ' : ''}${name}${t.opt?.has(k) ? '?' : ''}: ${show(v, depth + 1)}`;
@@ -345,31 +369,38 @@ export function show(t, depth = 0) {
       return `{${entries.join(', ')}}`;
     }
     case 'fn': {
-      if (depth > 2) return 'fn';
+      if (depth > (expanded ? 4 : 2)) return 'fn';
+      if (t.overloads?.length) return t.overloads.map((f) => show(f, depth)).join(' & ');
       if (!t.params) return 'fn';
       const tps = t.tparams?.length ? `[${t.tparams.map((p) => p.name).join(', ')}]` : '';
       const ps = t.params.map((p) => {
         if (!p.type) return p.label;
-        return `${p.rest ? '...' : ''}${p.name}${p.optional && !p.rest ? '?' : ''}: ${show(p.type, depth + 1)}`;
+        const type = p.rest && p.type.k === 'list' ? p.type.of : p.type;
+        return `${p.rest ? '...' : ''}${p.pattern ?? p.name}${p.optional && !p.rest ? '?' : ''}: ${show(type, depth + 1)}`;
       }).join(', ');
       let ret = UNKNOWN;
       try { ret = t.ret(); } catch { ret = UNKNOWN; }
       return `fn${tps}(${ps})${ret.k !== 'unknown' ? ` -> ${show(ret, depth + 1)}` : ''}`;
     }
     case 'class': return `class ${t.sym.name}`;
+    case 'namespace': return `${t.sym.kind} ${t.sym.name}`;
     case 'instance': return t.args?.length && depth < 3 ? `${t.sym.name}[${t.args.map((a) => show(a, depth + 1)).join(', ')}]` : t.sym.name;
     case 'tparam': return t.name;
-    case 'js': return showJs(t, depth);
+    case 'js': return showJs(t, depth, show);
     case 'jsfn': return t.ctor ? `typeof ${t.name}` : `fn${(t.sigs[0] ?? '()').replace(/\s+/g, ' ').slice(0, 120)}`;
     case 'module': return t.lang === 'krasl' ? `module "${t.spec}"` : `${t.lang} module "${t.spec}"`;
     case 'foreign': return `${t.lang} value`;
+    case 'foreignInstance':
+      if (expanded) return show({ k: 'dict', fields: t.fields(), decl: true }, depth);
+      return t.args?.length ? `${t.name}[${t.args.map((a) => show(a, depth + 1)).join(', ')}]` : t.name;
     case 'union': {
       const ps = t.of.filter((x) => x.k !== 'unknown');
       if (!ps.length) return 'unknown';
       // `T | nil` reads as `T?`
       const nn = ps.filter((x) => x.k !== 'nil');
       if (nn.length === 1 && ps.length === 2 && !(nn[0].k === 'union' || nn[0].k === 'fn' || nn[0].k === 'inter')) return `${show(nn[0], depth + 1)}?`;
-      return ps.map((x) => (x.k === 'fn' || x.k === 'inter' ? `(${show(x, depth + 1)})` : show(x, depth + 1))).join(' | ');
+      const labels = ps.map((x) => (x.k === 'fn' || x.k === 'inter' ? `(${show(x, depth + 1)})` : show(x, depth + 1)));
+      return [...new Set(labels)].join(' | ');
     }
     case 'inter': return t.of.map((x) => (x.k === 'union' || x.k === 'fn' ? `(${show(x, depth + 1)})` : show(x, depth + 1))).join(' & ');
     case 'ref': return t.name;
@@ -378,13 +409,14 @@ export function show(t, depth = 0) {
   }
 }
 
-/** `show` without the alias name at the top (the expansion of `type X = ...`). @param {Type} t */
-export function showExpanded(t) {
+/** `show` without the alias name at the top, or throughout a type for editor hovers. @param {Type} t @param {boolean} [deep] */
+export function showExpanded(t, deep = false) {
+  if (deep) return formatType(t, 0, new Set());
   return t && t.alias ? show({ ...t, alias: undefined }) : show(t);
 }
 
-/** @param {Extract<Type, { k: 'js' }>} t @param {number} depth */
-function showJs(t, depth) {
+/** @param {Extract<Type, { k: 'js' }>} t @param {number} depth @param {(t: Type, depth: number) => string} show */
+function showJs(t, depth, show) {
   const isCtor = /Constructor$/.test(t.name) || /\$Type$/.test(t.name);
   const base = t.name.replace(/\$(Type|Namespace)$/, '');
   if (isCtor) return `typeof ${base.replace(/Constructor$/, '')}`;

@@ -51,7 +51,7 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
 
   // scan an interpolated expression region (f-string braces / JS ${}) recursively
   const scanInterp = (from) => {
-    const sub = scanForeign(lang === 'ts' ? 'js' : lang, src, from, { stopAtClose: true, inner: true, jsx });
+    const sub = scanForeign(lang === 'ts' ? 'js' : lang, src, from, { stopAtClose: true, inner: true, jsx, onJsxTag: opts.onJsxTag });
     for (const t of sub.tokens) if (t.t === 'id') tokens.push({ ...t, interp: true });
     return sub.end + 1; // skip '}'
   };
@@ -144,10 +144,13 @@ export function scanForeign(lang, src, start = 0, opts = {}) {
         continue;
       }
     } else { // js / ts
-      if (jsx && c === '<' && /[A-Za-z>]/.test(c2 || '') && (lastSig === '' || '(,=:[!&|?{};>'.includes(lastSig) ||
+      if (jsx && c === '<' && /[A-Za-z_$>]/.test(c2 || '') && (lastSig === '' || '(,=:[!&|?{};>'.includes(lastSig) ||
           /^(return|yield|await|default|case|else|do)$/.test(lastWord))) {
-        const r = skipJsx(src, i, (from) => scanInterp(from));
-        if (r > 0) { i = r; lastSig = 'a'; lastWord = ''; continue; }
+        const r = skipJsx(src, i, (from) => scanInterp(from), opts.onJsxTag);
+        if (r > 0) {
+          if (opts.jsxTokens) tokens.push({ t: 'jsx', s: i, e: r, depth });
+          i = r; lastSig = 'a'; lastWord = ''; continue;
+        }
       }
       if (c === '"' || c === "'") {
         const q = c; i++;
@@ -505,8 +508,8 @@ export function isSingleJsExpression(code, jsx = false) {
  * For a multi-statement JS block used as an expression: if its last top-level statement is a plain
  * expression, return the code with `return ` inserted before it (otherwise the code unchanged).
  */
-export function returnLastJsExpression(code) {
-  const { tokens } = scanForeign('js', code, 0);
+export function returnLastJsExpression(code, jsx = false) {
+  const { tokens } = scanForeign('js', code, 0, { jsx, jsxTokens: jsx });
   let cut = -1;
   for (const t of tokens) {
     if (t.depth !== 0) continue;
@@ -519,7 +522,7 @@ export function returnLastJsExpression(code) {
   const before = code.slice(0, cut).replace(/\s+$/, '');
   const rest = code.slice(cut);
   if (!/[;})\]\w"'`]$/.test(before)) return code; // previous line continues into this one
-  if (/^\s*[.?([`+\-*/%=<>&|,]/.test(rest)) return code;
-  if (!isSingleJsExpression(rest)) return code;
+  if (/^\s*[.?([`+\-*/%=<>&|,]/.test(rest) && !(jsx && tokens.some((t) => t.t === 'jsx' && t.s === cut + rest.search(/\S/)))) return code;
+  if (!isSingleJsExpression(rest, jsx)) return code;
   return before + '\n' + rest.replace(/^(\s*)/, '$1return ');
 }

@@ -27,14 +27,17 @@ The server keeps working on half-typed code. Compile errors come from the compil
   - type errors (`krasl.typeCheck`), the same as `krasl check`: values that don't match their declared types, wrong arguments, missing and excess properties, possibly-`nil` members, impossible operators and comparisons, bad `as` assertions, `implements` and missing returns. `basic` reports only what is certainly wrong; `strict` adds undeclared names, possibly-`nil` values everywhere, and more. The test suite checks that `basic` reports nothing on every `.krasl` program in this repository.
 - **Completion:**
   - names in scope, the prelude, keywords, language tags and snippets
-  - in type positions (`let x: |`, `-> |`, `as |`): classes, type aliases, interfaces, type parameters, builtin and JavaScript types
+  - in type positions (`let x: |`, `-> |`, `call::[|](x)`): classes, type aliases, interfaces, enums, type parameters, builtin and JavaScript types. Qualified names and `use` lists complete types from Krasl and supported foreign declarations.
   - members after `.`, based on the inferred type: dict keys, class fields and methods, Krasl's Python-style string methods (`upper`, `startswith`, `lines`, ...) plus JavaScript string/array/number methods, module exports, JS globals (`Math.`, `console.`, `JSON.`, `Object.`, `document.`, `process.`)
+  - unused keys inside object destructuring patterns when the source type is known, including nested patterns and typed callback parameters
   - JavaScript globals (`Math`, `JSON`, `fetch`, `setTimeout`, `Promise`, `document`, `process`, ...)
   - paths in `use "./..."` (Krasl, Python, R, Lua, JS files next to the document) and npm package names under `node_modules` for `use js "..."`
-- **Hover:** `name: type` for every declaration, member and JS global, builtin docs, and what a `use` statement imports (a Krasl module's exports, the npm package version, Python/R/Lua modules).
+- **Hover:** types at the point of use, including expanded aliases, instantiated generic arguments and documentation from supported foreign declarations.
+  JSX hovers show the element type and known props, and intrinsic tag hovers identify the associated DOM interface.
 - **Signature help** for your functions, constructors, methods (on any inferred receiver), builtins and JS functions, with the return type.
 - **Inlay hints:** inferred types after `let`/`var` names without annotation, parameter names at call sites. Both can be turned off.
 - **Go to definition**, **find all references**, **document highlights** (read/write), and **rename** (with a preview of what changes). These work across `.krasl` files in the workspace: an exported name is followed into every file that imports it (`use "./x" { name }`) or uses it as `alias.name`. Class members are followed through `self.x` and typed receivers. Names read by embedded code (`py { print(total) }`) count as references and are renamed too. Built-ins and JavaScript globals cannot be renamed.
+- **Go to Type Definition** opens the source declaration for a value's type. Both definition commands follow imported types to declarations, including Python stubs, Lua and R annotations, JavaScript JSDoc, and TypeScript re-exports.
 - **Call hierarchy** (incoming and outgoing calls), **document outline**, and **workspace symbols** (Ctrl+T).
 - **Semantic highlighting:** parameters, functions, classes, methods, properties, type aliases, interfaces, type parameters, builtin types, builtins and JS globals (`defaultLibrary`), names defined by embedded code (`foreign`), and `let` bindings marked `readonly` (they cannot be reassigned; `var` can).
 - **Folding** (blocks, embedded blocks, multi-line strings, comments, groups of `use` lines) and **smart selection** (expand/shrink by word, string, brackets, block, statement).
@@ -53,6 +56,8 @@ The server keeps working on half-typed code. Compile errors come from the compil
 Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.mjs` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.js`); run `npm run globals -w @krasl/krasl` to regenerate it.
 
 ### Embedded languages (request forwarding)
+
+Virtual documents include types for supported Krasl bindings captured by embedded code, and for parameters and return types on Krasl functions with native bodies.
 
 Inside embedded foreign code, the extension asks the extension installed for that language for completions, hovers, signature help and definitions:
 

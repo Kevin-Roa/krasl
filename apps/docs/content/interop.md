@@ -94,6 +94,33 @@ In the other direction:
 - **R** values with classes (data frames, factors, models), matrices, environments and functions come back as references. Length-1 vectors become scalars, longer vectors become lists, and named vectors and lists become dicts.
 - **Lua** plain tables are copied. Tables with metatables (objects) and module tables stay references, and their methods are bound so `obj.method(x)` acts like Lua's `obj:method(x)`.
 
+### Types across the boundary
+
+Krasl uses available native annotations to check values entering or leaving Krasl code. A Python record can flow into TypeScript when its fields match, and an annotated native function can be passed as a typed callback to another language.
+
+```krasl
+py {
+  from typing import TypedDict
+
+  class Score(TypedDict):
+      name: str
+      points: int
+
+  def load() -> Score:
+      return {"name": "Ada", "points": 12}
+}
+ts {
+  interface Result { name: string; points: number }
+  function format(result: Result): string {
+    return result.name + ": " + result.points
+  }
+}
+let result: Score = load()
+let line = lua> format(result)
+```
+
+Here the Python return type is also a Krasl type, the fields satisfy the TypeScript interface, and the Lua call carries the `str` return type back into Krasl. The bridges still perform their usual conversions when the program runs. See [Types from other languages](types.md#types-from-other-languages) for supported declarations and how to type a dynamic library.
+
 ### Working with references
 
 ```krasl

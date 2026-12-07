@@ -9,7 +9,7 @@ import { getInferHost, setInferHost } from './infer.js';
 
 export {
   analyze, tokenize, defaultAlias, stripFormatSpec, symbolAt, refAt, memberAt, offsetAt, positionAt, scopeAt,
-  visibleSymbols, resolve, resolveType, regionAt, inInterpolation, inString, tokenIndexBefore, tokenAt, inComment,
+  visibleSymbols, resolve, resolveType, exportedSymbols, regionAt, inInterpolation, inString, tokenIndexBefore, tokenAt, inComment,
   wordAt, classMembers, enclosingClassAt, callContext, matchOpenBackIn, chainStartIn,
 } from './analyzer.js';
 export {
@@ -24,8 +24,9 @@ export {
 } from './infer.js';
 export { PRIMITIVE_TYPES, GENERIC_TYPES, BUILTIN_TYPE_NAMES, parseTypeText } from './typeexpr.js';
 export { typeIssues } from './checker.js';
+export { jsxTagAt } from './jsx-values.js';
 export { BUILTINS, KEYWORD_DOCS, TYPE_KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc } from './builtins.js';
-export { jsGlobal, jsGlobalNames, jsType, jsMembers, splitSig, splitTop } from './jsglobals.js';
+export { jsGlobal, jsGlobalNames, jsType, jsTypeNames, jsMembers, splitSig, splitTop } from './jsglobals.js';
 
 /**
  * Type-check Krasl source.

@@ -4,7 +4,7 @@ use "../components/CodeBlock" {CodeBlock, LangPill}
 use "../components/Icons" {Layers, Link, Globe, Box, Code, Play, GitHub, Npm, Puzzle, Bot}
 use "../lib/examples" {EXAMPLES}
 use "../lib/links" {REPO, NPM, NPM_ORG, MCP_NPM, MARKETPLACE, ISSUES, RELEASES, CHANGELOG, LICENSE, VERSION}
-use ts "../types.ts" { type Component, type Lang, type Rung }
+use ts "../types.ts" { type Component, type Element, type Lang, type Rung }
 
 let HERO_CODE: str = '''
 use py numpy as np                       # a whole Python package

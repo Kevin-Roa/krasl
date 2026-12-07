@@ -104,8 +104,9 @@ let BOLD = 2
 
 fn token_html(t: Token) -> str {
   var style = t.color != nil and t.color != INK ? "color:" + t.color : ""
-  if t.fontStyle > 0 and t.fontStyle & ITALIC { style += ";font-style:italic" }
-  if t.fontStyle > 0 and t.fontStyle & BOLD { style += ";font-weight:600" }
+  let flags = t.fontStyle ?? 0
+  if flags > 0 and flags & ITALIC { style += ";font-style:italic" }
+  if flags > 0 and flags & BOLD { style += ";font-weight:600" }
   style == "" ? esc(t.content) : '<span style="' + style + '">' + esc(t.content) + "</span>"
 }
 

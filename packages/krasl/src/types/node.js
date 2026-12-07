@@ -2,10 +2,13 @@
 // program imports with `use "./other"` so their exported types flow into the checked file.
 import { readFileSync, statSync } from 'node:fs';
 import { resolve as resolvePath, dirname, normalize } from 'node:path';
-import { analyze } from './analyzer.js';
+import { analyze, exportedSymbols } from './analyzer.js';
 import { typeIssues } from './checker.js';
-import { getInferHost, setInferHost } from './infer.js';
+import { getInferHost, setInferHost, invalidateInference } from './infer.js';
 import { diagnosticsFor } from './index.js';
+import { createTypeScriptHost } from './typescript.js';
+import { createForeignHost, resolveForeignDeclaration } from './foreign-host.js';
+import { ANY, deref } from './model.js';
 
 /** @typedef {import('./index.js').Analysis} Analysis */
 
@@ -23,9 +26,12 @@ export function resolveKraslImport(from, spec) {
 
 /**
  * A host that follows Krasl imports through the file system. Analyses are cached per file.
+ * @param {{languageRegistry?: import('../language.js').LanguageRegistry, jsxImportSource?: string}} [options]
  * @returns {import('./node.js').NodeHost}
  */
 export function createNodeHost(options = {}) {
+  const ts = createTypeScriptHost();
+  const foreign = createForeignHost(ts);
   /** @type {Map<string, { mtime: number, analysis: Analysis }>} */
   const cache = new Map();
   /** @type {WeakMap<Analysis, string>} */
@@ -46,15 +52,37 @@ export function createNodeHost(options = {}) {
   return {
     analyzeFile: load,
     register(a, file) { fileOf.set(a, normalize(file)); },
+    refresh() { ts.refresh(); foreign.refresh(); invalidateInference(); },
+    invalidateTypeScript() { ts.invalidate(); foreign.invalidate(); invalidateInference(); },
+    typeScriptModule(a, spec) {
+      const from = fileOf.get(a);
+      return from ? ts.module(from, spec) : null;
+    },
+    foreignModule(a, lang, spec) {
+      const from = fileOf.get(a);
+      return from ? foreign.module(from, lang, spec) : null;
+    },
+    foreignDeclarations(a, region) { return foreign.declarations(a, region, fileOf.get(a)); },
+    jsxRuntimeType(a, source = options.jsxImportSource) {
+      if (!source || source === 'react') return null;
+      const from = fileOf.get(a);
+      const runtime = from ? ts.module(from, source) : null;
+      const element = runtime?.child('JSX')?.child('Element')?.type()?.type;
+      if (element) return element;
+      const factory = deref(runtime?.child('createElement')?.value() ?? ANY);
+      return factory.k === 'fn' ? (factory.overloads?.at(-1) ?? factory).ret() : ANY;
+    },
     followImport(a, sym) {
-      if (!sym.use || sym.use.lang !== 'krasl') return null;
-      const target = resolveKraslImport(fileOf.get(a) ?? null, sym.use.spec);
+      if (!sym.use) return null;
+      const from = fileOf.get(a);
+      const target = sym.use.lang === 'krasl' ? resolveKraslImport(from ?? null, sym.use.spec)
+        : from ? resolveForeignDeclaration(from, sym.use.lang, sym.use.spec) : null;
       if (!target) return null;
       const ta = load(target);
       if (!ta) return null;
       if (sym.use.name === null) return { analysis: ta, sym: null, file: target };
       const name = sym.use.name;
-      const s = ta.root.symbols.find((x) => x.name === name && x.exported) ?? ta.root.symbols.find((x) => x.name === name);
+      const s = exportedSymbols(ta.root).get(name);
       return s ? { analysis: ta, sym: s, file: target } : null;
     },
   };
@@ -62,12 +90,13 @@ export function createNodeHost(options = {}) {
 
 /**
  * Type-check a Krasl file (and what it imports) on disk.
- * @param {string} file @param {{ mode?: import('./index.js').CheckMode, host?: import('./node.js').NodeHost, source?: string, languageRegistry?: import('../language.js').LanguageRegistry }} [options]
+ * @param {string} file @param {{ mode?: import('./index.js').CheckMode, host?: import('./node.js').NodeHost, source?: string, languageRegistry?: import('../language.js').LanguageRegistry, jsxImportSource?: string }} [options]
  * @returns {import('./index.js').TypeDiagnostic[]}
  */
 export function checkFile(file, options = {}) {
   const { mode = 'basic' } = options;
   const host = options.host ?? createNodeHost(options);
+  host.refresh?.();
   const path = normalize(resolvePath(file));
   const a = options.source !== undefined ? analyze(options.source, options) : host.analyzeFile(path);
   if (!a) throw new Error(`cannot read ${file}`);

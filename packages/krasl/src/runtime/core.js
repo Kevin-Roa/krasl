@@ -205,6 +205,7 @@ export function slice(o, s, e, step) {
 
 // ------------------------------------------------------------------ calls with named args
 const paramCache = new WeakMap();
+const classTargets = new WeakMap();
 function splitTop(s) {
   const out = []; let depth = 0, cur = '', q = null;
   for (let i = 0; i < s.length; i++) {
@@ -221,6 +222,7 @@ function splitTop(s) {
 }
 export function paramNames(fn) {
   if (typeof fn !== 'function') return null;
+  fn = classTargets.get(fn) ?? fn;
   let names = paramCache.get(fn);
   if (names !== undefined) return names;
   names = null;
@@ -255,6 +257,10 @@ export function callKw(f, args, kw, self) {
   if (fm) return fm.backend.call(fm, args, kw);
   if (typeof f !== 'function') throw new TypeError(`krasl: ${repr(f)} is not callable`);
   if (f[LUA_FN]) return Reflect.apply(f, self, [...args, kw]);
+  return Reflect.apply(f, self, bindKeywords(f, args, kw));
+}
+
+function bindKeywords(f, args, kw) {
   const names = paramNames(f);
   if (names && names.length) {
     const keys = Object.keys(kw);
@@ -268,12 +274,13 @@ export function callKw(f, args, kw, self) {
         while (a.length < i) a.push(undefined);
         a[i] = kw[k];
       }
-      return Reflect.apply(f, self, a);
+      return a;
     }
   }
-  return Reflect.apply(f, self, [...args, kw]);
+  return [...args, kw];
 }
 export function call(f, args, kw) { return callKw(f, args, kw, undefined); }
+export function construct(f, args, kw) { return Reflect.construct(f, bindKeywords(f, args, kw)); }
 export function callm(obj, name, args, kw) {
   const fm = foreignOf(obj);
   if (fm) {
@@ -588,9 +595,11 @@ export function matchError(v) { return new Error(`no match arm for value ${repr(
 
 export function klass(C, name) {
   Object.defineProperty(C, 'name', { value: name, configurable: true });
-  return new Proxy(C, {
+  const proxy = new Proxy(C, {
     apply(t, thisArg, args) { return Reflect.construct(t, args); },
   });
+  classTargets.set(proxy, C);
+  return proxy;
 }
 export function interop(ns) {
   if (ns && ns.default !== undefined) return ns.default;

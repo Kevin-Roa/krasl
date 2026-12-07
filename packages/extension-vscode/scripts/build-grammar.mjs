@@ -92,6 +92,7 @@ repo.statements = {
     { include: '#strings' },
     { include: '#use' },
     { include: '#type-declarations' },
+    { include: '#type-arguments' },
     { include: '#annotations' },
     { include: '#declarations' },
     { include: '#keywords' },
@@ -219,6 +220,11 @@ repo['type-params'] = {
     { include: '#type-expr' },
   ],
 };
+repo['type-arguments'] = {
+  begin: '(::)\\[', end: '\\]',
+  beginCaptures: { 1: { name: 'punctuation.separator.type-arguments.krasl' } },
+  patterns: [{ include: '#type-expr' }],
+};
 // the type after `->` and in `let x: T` / `var x: T`
 repo.annotations = {
   patterns: [
@@ -253,6 +259,8 @@ repo['type-expr'] = {
 
 repo.declarations = {
   patterns: [
+    { match: `(?<![.$\\w])(enum|namespace)\\s+(${ID})(?=\\s*\\{)`, captures: { 1: { name: 'storage.type.krasl' }, 2: { name: 'entity.name.type.krasl' } } },
+    { match: '^\\s*(@)', captures: { 1: { name: 'punctuation.definition.decorator.krasl' } } },
     { match: `\\b(fn)\\s+(${ID})`, captures: { 1: { name: 'storage.type.function.krasl' }, 2: { name: 'entity.name.function.krasl' } } },
     { match: `\\b(class)\\s+(${ID})(?:\\s+(extends)\\s+(${ID}(?:\\.${ID})*))?`, captures: { 1: { name: 'storage.type.class.krasl' }, 2: { name: 'entity.name.type.class.krasl' }, 3: { name: 'storage.modifier.krasl' }, 4: { name: 'entity.other.inherited-class.krasl' } } },
     { match: `\\b(let|var)\\s+(${ID})`, captures: { 1: { name: 'storage.type.krasl' }, 2: { name: 'variable.other.declaration.krasl' } } },

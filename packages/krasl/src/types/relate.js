@@ -164,13 +164,18 @@ function relInner(s, d, st) {
     case 'class':
       if (s.k === 'class' && (s.sym === d.sym || (st.eng && st.eng.isSubclass({ k: 'instance', sym: s.sym, a: s.a }, { k: 'instance', sym: d.sym, a: d.a })))) return null;
       return NO;
+    case 'namespace': return s.k === 'namespace' && s.sym === d.sym ? null : NO;
+    case 'foreignInstance':
+      if (s.k !== 'foreignInstance') return NO;
+      if (s.declaration !== d.declaration) return s.bases?.().some((base) => deref(base).k === 'foreignInstance' && rel(base, d, st) === null) ? null : NO;
+      return d.args?.every((arg, i) => rel(s.args?.[i] ?? UNKNOWN, arg, st) === null) === false ? NO : null;
     case 'js': return relJs(s, d, st);
   }
   return NO;
 }
 
 /** Kinds whose members come from the engine (classes, JS objects, primitives' apparent types). */
-const APPARENT = new Set(['instance', 'js', 'class', 'str', 'lit', 'list', 'tuple', 'set', 'int', 'float', 'num', 'bool', 'range']);
+const APPARENT = new Set(['instance', 'foreignInstance', 'js', 'class', 'namespace', 'str', 'lit', 'list', 'tuple', 'set', 'int', 'float', 'num', 'bool', 'range']);
 
 /** @param {Type} t */
 function isCallable(t) {
@@ -226,11 +231,9 @@ function relDict(s, d, st) {
       if (d.opt?.has(f)) continue;
       return `property '${f}' is missing in type '${show(s, d)}' but required in type '${show(d)}'`;
     }
-    if (m.optional && s.k === 'dict' && s.decl && !d.opt?.has(f)) return `property '${f}' is optional in type '${show(s, d)}' but required in type '${show(d)}'`;
-    let mt = m.type;
-    if (s.k === 'dict' && s.opt?.has(f)) mt = union(mt, NIL);
-    let dt = ft;
-    if (d.opt?.has(f)) dt = union(dt, NIL);
+    if (m.optional && !d.opt?.has(f)) return `property '${f}' is optional in type '${show(s, d)}' but required in type '${show(d)}'`;
+    // Optional keys can be absent. When present, their values must still match.
+    const mt = m.type, dt = ft;
     const r = rel(mt, dt, st);
     if (r !== null) return `types of property '${f}' are incompatible: '${show(mt, dt)}' is not assignable to '${show(dt)}'${r ? `: ${r}` : ''}`;
   }
@@ -263,6 +266,11 @@ function relFn(s, d, st) {
   if (!d.params) return isCallable(s) ? null : NO;
   if (s.k === 'jsfn' || s.k === 'class' || (s.k === 'js' && isCallable(s))) return null;
   if (s.k !== 'fn') return NO;
+  if (s.overloads || d.overloads) {
+    const sources = s.overloads ?? [s];
+    const targets = d.overloads ?? [d];
+    return targets.every((target) => sources.some((source) => rel(source, target, st) === null)) ? null : 'no compatible overload';
+  }
   if (!s.params) return null;
   // a generic source: compare with its type parameters replaced by their bounds
   let src = s;
@@ -384,6 +392,9 @@ export function inferArgs(param, arg, ids, out, depth = 0) {
       return;
     case 'instance':
       if (a.k === 'instance' && a.sym === p.sym && p.args && a.args) p.args.forEach((x, i) => { if (a.args?.[i]) go(x, a.args[i]); });
+      return;
+    case 'foreignInstance':
+      if (a.k === 'foreignInstance' && a.declaration === p.declaration) p.args?.forEach((x, i) => { if (a.args?.[i]) go(x, a.args[i]); });
       return;
     case 'js':
       if (a.k === 'js' && a.name === p.name && p.args && a.args) p.args.forEach((x, i) => { if (a.args?.[i]) go(x, a.args[i]); });

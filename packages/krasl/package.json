@@ -105,9 +105,13 @@
   "dependencies": {
     "@krasl/lang-jsx": "^0.1.0",
     "@krasl/lang-tsx": "^0.1.0",
+    "@lezer/python": "1.1.21",
+    "@ts-morph/common": "0.28.1",
+    "luaparse": "0.3.1",
     "wasmoon": "^1.16.0"
   },
   "devDependencies": {
+    "@types/luaparse": "0.2.13",
     "esbuild": "^0.28.2",
     "pyodide": "^314.0.8",
     "react": "^19.3.1",

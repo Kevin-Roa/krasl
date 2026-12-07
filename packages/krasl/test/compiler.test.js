@@ -189,6 +189,59 @@ test('optional chains evaluate to nil instead of throwing', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('explicit call types and overloads erase while enums, namespaces, and decorators run', async () => {
+  const source = [
+    'var log: list[str] = []',
+    'fn trace(tag: str) {',
+    '  log.push("eval " + tag)',
+    '  fn(original) { log.push("apply " + tag); original }',
+    '}',
+    '@trace("first")',
+    '@trace("second")',
+    'fn greet[T](x: T) -> T => x',
+    'export enum Shade { Dark, Light = 4, Bright }',
+    'export namespace Sample {',
+    '  type Internal = int',
+    '  export { Internal }',
+    '  var n = 0',
+    '  export { n as count }',
+    '  export fn convert(v: str) -> int;',
+    '  export fn convert(v: int) -> str;',
+    '  export fn convert(v: any) -> any => v is str ? int(v) : str(v)',
+    '  export fn bump() { n += 1 }',
+    '}',
+    '@trace("class")',
+    'class Box[T] {',
+    '  init(self.value: T) {}',
+    '  @trace("method")',
+    '  fn get_value() -> T => self.value',
+    '}',
+    'let box = new Box::[str](value=greet::[str]("ok"))',
+    'let absent = nil',
+    'let callbacks = [greet]',
+    'Sample.bump()',
+    'export let out = [box.get_value(), Sample.count, Sample.convert(5), Shade.Bright,',
+    '  callbacks[0]("indexed"), absent::[str]?.(), [1, 2, 3][1::[1][0]], log]',
+  ].join('\n');
+  const runtimeUrl = new URL('../src/runtime/node.js', import.meta.url).href;
+  const moduleUrl = new URL('./features.krasl', import.meta.url).href;
+  const { code } = compile(source, { runtimeUrl, moduleUrl });
+  assert.doesNotMatch(code, /::\[|Internal/);
+  assert.equal((code.match(/function convert\(/g) ?? []).length, 1);
+  const { out, Shade, Sample } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  assert.deepEqual(out, ['ok', 1, '5', 5, 'indexed', undefined, [2, 3],
+    ['eval first', 'eval second', 'apply second', 'apply first', 'eval class', 'eval method', 'apply method', 'apply class']]);
+  assert.ok(Object.isFrozen(Shade));
+  assert.ok(Object.isFrozen(Sample));
+});
+
+test('invalid enum, overload, and decorator declarations fail during parsing', () => {
+  assert.throws(() => parse('enum State { Ready, Ready }'), /duplicate enum member/);
+  assert.throws(() => parse('enum State { Ready = "ready", Waiting }'), /integer enum value/);
+  assert.throws(() => parse('fn missing(x: int) -> int;\nlet x = 1'), /require a following implementation/);
+  assert.throws(() => parse('@decorate\nlet x = 1'), /decorators apply to/);
+});
+
 test('foreign block line0 points at the first code line, not the opening brace', () => {
   const ast = parse('let a = 1\npy {\n  x = 1\n  y = 2\n}\n');
   const stmt = JSON.stringify(ast, (k, v) => v);

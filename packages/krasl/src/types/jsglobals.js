@@ -21,6 +21,10 @@ export function jsType(name) {
   return has.call(C.types, name) ? C.types[name] : undefined;
 }
 
+export function jsTypeNames() {
+  return Object.keys(C.types);
+}
+
 /** Members of a catalog type, including inherited ones (`extends`). */
 export function jsMembers(name) {
   const out = new Map();

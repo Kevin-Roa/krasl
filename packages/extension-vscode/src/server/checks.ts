@@ -14,7 +14,7 @@ export type { Issue };
 export function unusedIssues(a: Analysis): Issue[] {
   const out: Issue[] = [];
   for (const s of a.symbols) {
-    if (!s.scope || s.exported || s.name.startsWith('_')) continue;
+    if (!s.scope || s.exported || s.overloadSignature || s.name.startsWith('_')) continue;
     if (!['constant', 'variable', 'import', 'function', 'class', 'type', 'interface'].includes(s.kind)) continue;
     if (s.iter || s.catchVar || s.matchSubject || s.lambda) continue;
     // positional placeholders in list destructuring (`let [_, b] = ...` style) are intentional

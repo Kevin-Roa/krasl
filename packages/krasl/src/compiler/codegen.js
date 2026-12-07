@@ -242,6 +242,8 @@ export class CodeGen {
       case 'Let': return this.genLet(s, ctx);
       case 'FnDecl': return this.genFnDecl(s, ctx);
       case 'Class': return this.genClass(s, ctx);
+      case 'Enum': return this.genEnum(s);
+      case 'Namespace': return this.genNamespace(s);
       case 'Return': {
         if (!this.fnStack.length) throw this.error("'return' outside of a function", s);
         if (s.value && this.isBlockExpr(s.value)) return this.genInto(s.value, (v) => `return ${v};`);
@@ -267,6 +269,7 @@ export class CodeGen {
       case 'Use': return this.genUse(s, ctx);
       case 'TypeAlias': case 'Interface': return; // types only
       case 'ExportNames': {
+        if (!ctx.topLevel) throw this.error("'export' must be in a module or namespace", s);
         const names = s.names.filter((n) => !this.typeNames?.has(n.name));
         if (!names.length) return;
         const parts = names.map((n) => (n.name === n.as ? mangle(n.name) : `${mangle(n.name)} as ${n.as}`));
@@ -521,8 +524,14 @@ export class CodeGen {
     const nested = this.fnDepth > 0;
     const arrow = nested && this.fnUsesSelf(s.body) && !isGen;
     const replRoot = this.isReplRoot();
+    const decorators = this.genDecorators(s.decorators, s.line);
     const { params, body } = this.genFunction(s.params, s.body, { name: s.name, isGen, isAsync, line: s.line });
-    if (replRoot) {
+    if (decorators.length) {
+      const fn = arrow ? `${isAsync ? 'async ' : ''}(${params}) => {\n${body}\n}`
+        : `${isAsync ? 'async ' : ''}function${isGen ? '*' : ''} ${name}(${params}) {\n${body}\n}`;
+      const value = this.applyDecorators(`(${fn})`, decorators);
+      this.emit(replRoot ? `__s.${s.name} = ${value};` : `${exp}const ${name} = ${value};`, s.line);
+    } else if (replRoot) {
       this.emit(`__s.${s.name} = ${isAsync ? 'async ' : ''}function${isGen ? '*' : ''} ${name}(${params}) {\n${body}\n};`, s.line);
     } else if (arrow) {
       this.emit(`${exp}const ${name} = ${isAsync ? 'async ' : ''}(${params}) => {\n${body}\n};`, s.line);
@@ -553,10 +562,10 @@ export class CodeGen {
     if (body.foreign) {
       code = this.capture(() => {
         this.ind = 1;
-        const names = params.map((p) => p.name);
         if (body.foreign.lang === 'js' || body.foreign.lang === 'ts') {
           this.emit(this.jsCode(body.foreign.lang, body.foreign.code, body.foreign.jsx), body.foreign.line);
         } else {
+          const names = params.flatMap((p) => p.pattern ? patternNames(p.pattern) : [p.name]);
           const blk = this.addBlock({
             lang: body.foreign.lang, code: body.foreign.code, mode: 'fn', expr: true,
             ins: names, outs: [], line: body.foreign.line0 || body.foreign.line, params: true,
@@ -592,8 +601,11 @@ export class CodeGen {
   genClass(s, ctx) {
     this.declare(s.name, { kind: 'class', mutable: false }, s);
     const name = mangle(s.name);
+    const decorators = this.genDecorators(s.decorators, s.line);
     const ext = s.superClass ? ` extends ${this.expr(s.superClass)}` : '';
     const members = [];
+    const decoratedMembers = s.members.filter((m) => m.decorators?.length)
+      .map((m) => ({ member: m, decorators: this.genDecorators(m.decorators, m.line) }));
     this.pushScope('class');
     let hasInit = false;
     for (const m of s.members) {
@@ -638,8 +650,80 @@ export class CodeGen {
     this.popScope();
     const exp = s.exported ? 'export ' : '';
     const body = members.map((m) => indentStr(m)).join('\n');
-    if (this.isReplRoot()) return this.emit(`__s.${s.name} = __k.klass(class${ext} {\n${body}\n}, ${JSON.stringify(s.name)});`, s.line);
-    this.emit(`${exp}const ${name} = __k.klass(class${ext} {\n${body}\n}, ${JSON.stringify(s.name)});`, s.line);
+    let value = `class${ext} {\n${body}\n}`;
+    if (decoratedMembers.length) {
+      const klass = this.temp('class');
+      this.emit(`const ${klass} = ${value};`, s.line);
+      for (const { member, decorators } of decoratedMembers) {
+        const object = member.static ? klass : `${klass}.prototype`;
+        const key = JSON.stringify(member.name);
+        const slot = member.kind === 'method' ? 'value' : member.kind;
+        const descriptor = this.temp('descriptor');
+        this.emit(`const ${descriptor} = globalThis.Object.getOwnPropertyDescriptor(${object}, ${key});`, member.line);
+        this.emit(`${descriptor}.${slot} = ${this.applyDecorators(`${descriptor}.${slot}`, decorators)};`, member.line);
+        this.emit(`globalThis.Object.defineProperty(${object}, ${key}, ${descriptor});`, member.line);
+      }
+      value = klass;
+    }
+    value = `__k.klass(${this.applyDecorators(value, decorators)}, ${JSON.stringify(s.name)})`;
+    this.emit(this.isReplRoot() ? `__s.${s.name} = ${value};` : `${exp}const ${name} = ${value};`, s.line);
+  }
+
+  genDecorators(decorators = [], line) {
+    return decorators.map((decorator) => {
+      const name = this.temp('decorator');
+      this.emit(`const ${name} = ${this.expr(decorator)};`, decorator.line ?? line);
+      return name;
+    });
+  }
+
+  applyDecorators(value, decorators) {
+    return decorators.reduceRight((inner, decorator) => `${decorator}(${inner})`, value);
+  }
+
+  genEnum(s) {
+    this.declare(s.name, { kind: 'enum', mutable: false }, s);
+    const fields = s.members.map((m) => `[${JSON.stringify(m.name)}]: ${JSON.stringify(m.value)}`);
+    const binding = this.isReplRoot() ? `__s.${s.name}` : `${s.exported ? 'export ' : ''}const ${mangle(s.name)}`;
+    this.emit(`${binding} = globalThis.Object.freeze({ __proto__: null, ${fields.join(', ')} });`, s.line);
+  }
+
+  genNamespace(s) {
+    this.declare(s.name, { kind: 'namespace', mutable: false }, s);
+    const name = this.ref(s.name);
+    const binding = this.isReplRoot() ? name : `${s.exported ? 'export ' : ''}const ${name}`;
+    const object = this.temp('namespace');
+    this.emit(`const ${object} = globalThis.Object.create(null);`, s.line);
+    this.emit(`${binding} = ${object};`, s.line);
+    this.emit('{', s.line);
+    this.ind++;
+    this.pushScope('block');
+    const exported = new Map();
+    const typeOnly = new Set();
+    const statements = [];
+    for (const decl of s.body.body) {
+      if (decl.type === 'TypeAlias' || decl.type === 'Interface') typeOnly.add(decl.name);
+      if (decl.type === 'Use') for (const n of decl.names ?? []) if (n.typeOnly) typeOnly.add(n.as);
+      if (decl.type === 'ExportNames') {
+        for (const { name, as } of decl.names) exported.set(as, name);
+        continue;
+      }
+      if (decl.exported && decl.type !== 'TypeAlias' && decl.type !== 'Interface') {
+        const names = decl.type === 'Let' ? patternNames(decl.target) : [decl.name];
+        for (const name of names) exported.set(name, name);
+      }
+      statements.push(decl.exported ? { ...decl, exported: false } : decl);
+    }
+    this.genStatements(statements);
+    for (const [key, local] of exported) {
+      if (typeOnly.has(local)) continue;
+      if (!this.scope.vars.has(local)) throw this.error(`namespace has no declaration '${local}' to export`, s);
+      this.emit(`globalThis.Object.defineProperty(${object}, ${JSON.stringify(key)}, { enumerable: true, get: () => ${this.ref(local)} });`);
+    }
+    this.emit(`globalThis.Object.freeze(${object});`);
+    this.popScope();
+    this.ind--;
+    this.emit('}');
   }
 
   // ---------- control flow ----------
@@ -1127,7 +1211,11 @@ export class CodeGen {
       case 'Pipe': return this.expr(this.desugarPipe(e));
       case 'Call': { const L = this.innerOptional(e); return L ? this.optChain(e, L) : this.call(e); }
       case 'Raw': return e.code;
-      case 'New': return `new ${wrapCallee(this.expr(e.callee))}(${this.args(e.args).positional})`;
+      case 'New': {
+        const callee = this.expr(e.callee);
+        const { positional, kw } = this.args(e.args);
+        return kw ? `__k.construct(${callee}, [${positional}], ${kw})` : `new ${wrapCallee(callee)}(${positional})`;
+      }
       case 'Member': {
         const L = this.innerOptional(e);
         if (L) return this.optChain(e, L);

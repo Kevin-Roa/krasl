@@ -2,7 +2,7 @@
  * Skip a JSX element starting at `i` (which points at '<'). Embedded `{expr}` regions are handed to
  * `interp(from)` which returns the index just past the closing brace. Returns the end index, or -1.
  */
-export function skipJsx(src, i, interp) {
+export function skipJsx(src, i, interp, onTag) {
   const n = src.length;
   // parse one element (opening tag through matching close); returns end index
   const element = (k) => {
@@ -13,6 +13,7 @@ export function skipJsx(src, i, interp) {
     const m = /^[A-Za-z_$][\w$.:-]*/.exec(src.slice(k, k + 200));
     if (!m) return -1;
     const name = m[0];
+    onTag?.(name, k, k + name.length);
     k += name.length;
     // attributes
     while (k < n) {
@@ -34,7 +35,7 @@ export function skipJsx(src, i, interp) {
         if (src[k + 1] === '/') {
           const j = src.indexOf('>', k);
           if (j < 0) return -1;
-          void name;
+          if (name && src.slice(k + 2, j).trimEnd() === name) onTag?.(name, k + 2, k + 2 + name.length);
           return j + 1;
         }
         const e = element(k);

@@ -31,6 +31,20 @@ The logic is Krasl and the markup is JSX. A trailing `jsx { ... }` that holds on
 
 Inside the braces of a JSX expression, `{...}`, the code is JavaScript, because JSX is JavaScript. Krasl names are in scope, so `{format_price(item)}` calls a Krasl function. A block with several statements gives back its last expression, or you can use `return`.
 
+## Types
+
+Both `jsx` and `tsx` infer `JSX.Element` for markup, including fragments. With React, this type describes the value's `type`, `props`, and `key` fields. For a literal element, Krasl can infer the intrinsic tag name and the types of props whose values it can resolve.
+
+```krasl
+fn submit_button(label: str) -> JSX.Element {
+  jsx { <button type="submit">{label}</button> }
+}
+let input = jsx`<input disabled value="ready" />`
+let disabled: bool = input.props.disabled
+```
+
+Use `JSX.Element` for JSX values and DOM types such as `HTMLElement` for mounted DOM nodes. If you configure a different JSX runtime, Krasl can use its declared `JSX.Element` or `createElement` return type. Complex JavaScript expressions inside JSX can remain dynamically typed.
+
 ## Mixing in other languages
 
 Components can compute with any language. Here R fits a trend line and the result goes straight into the markup:

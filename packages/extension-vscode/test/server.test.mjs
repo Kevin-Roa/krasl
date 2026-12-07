@@ -262,8 +262,10 @@ test('embedded document for request forwarding', async () => {
   assert.equal(emb.languageId, 'python');
   const lines = emb.content.split('\n');
   assert.equal(lines[emb.position.line].slice(0, emb.position.character), 'root = math.sq');
-  assert.equal(lines[0], '', 'the empty rest of the `py {` line');
-  assert.equal(lines[1], 'import math', 'blocks are dedented');
+  const body = emb.lines.findIndex((line) => line !== null);
+  assert.match(lines.slice(0, body).join('\n'), /total: /, 'captured Krasl values are declared in the virtual file');
+  assert.equal(lines[body], '', 'the empty rest of the `py {` line');
+  assert.equal(lines[body + 1], 'import math', 'blocks are dedented');
   assert.deepEqual(emb.lines[emb.position.line], [13, 2]);
   const none = await conn.sendRequest('krasl/embeddedDocument', { textDocument: { uri: main.uri }, position: pos(MAIN, 'let total') });
   assert.equal(none, null);
