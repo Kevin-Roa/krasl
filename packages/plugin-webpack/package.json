@@ -18,7 +18,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "node ../../packages-internal/unplugin/scripts/build-plugin.js webpack"
+    "build": "node ../../packages-internal/unplugin/dist/scripts/build-plugin.js webpack"
   },
   "keywords": [
     "krasl",

@@ -1,8 +1,25 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "@krasl/workspace-config/typescript/base.json",
   "compilerOptions": {
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "noImplicitAny": false
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "allowJs": false,
+    "checkJs": false,
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@krasl/krasl/language": ["./src/language.ts"]
+    }
   },
-  "include": ["src/**/*", "bin/**/*", "scripts/**/*", "client.d.ts"]
+  "include": [
+    "src/**/*.ts",
+    "bin/**/*.ts",
+    "scripts/**/*.ts",
+    "bench/**/*.ts",
+    "test/*.ts",
+    "client.d.cts"
+  ]
 }

@@ -1,0 +1,15 @@
+{
+  "extends": [
+    "./tsconfig.json",
+    "@krasl/workspace-config/typescript/node-build.json"
+  ],
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist/node",
+    "sourceMap": true
+  },
+  "exclude": [
+    "test/language-plugins.test.ts",
+    "bench/**"
+  ]
+}

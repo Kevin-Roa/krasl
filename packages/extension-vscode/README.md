@@ -53,7 +53,7 @@ The server keeps working on half-typed code. Compile errors come from the compil
 
 #### JavaScript globals
 
-Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.mjs` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.js`); run `npm run globals -w @krasl/krasl` to regenerate it.
+Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.ts` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.ts`); run `npm run globals -w @krasl/krasl` to regenerate it.
 
 ### Embedded languages (request forwarding)
 

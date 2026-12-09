@@ -57,6 +57,6 @@ async function main() {
   void [url, ns, compiled.code];
 }
 
-// .krasl modules (client.d.ts)
+// .krasl modules (the ambient client declaration)
 const greet: (name: string) => string = hello.greet;
 void [result, code, langs, end, lang, defined, free, pyodide, main, greet, helloDefault];

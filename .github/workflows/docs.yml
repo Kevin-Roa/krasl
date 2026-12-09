@@ -13,7 +13,6 @@ on:
       - 'examples/**'
       - 'package.json'
       - 'package-lock.json'
-      - 'tsconfig.base.json'
       - 'turbo.json'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

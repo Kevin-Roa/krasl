@@ -4,49 +4,50 @@
   "private": true,
   "description": "Shared unplugin implementation behind the @krasl/plugin-* packages (internal, not published)",
   "type": "module",
-  "main": "./src/index.js",
-  "types": "./src/index.d.ts",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
     },
     "./vite": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/vite.js"
+      "types": "./dist/src/vite.d.ts",
+      "default": "./dist/src/vite.js"
     },
     "./rollup": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/rollup.js"
+      "types": "./dist/src/rollup.d.ts",
+      "default": "./dist/src/rollup.js"
     },
     "./rolldown": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/rolldown.js"
+      "types": "./dist/src/rolldown.d.ts",
+      "default": "./dist/src/rolldown.js"
     },
     "./webpack": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/webpack.js"
+      "types": "./dist/src/webpack.d.ts",
+      "default": "./dist/src/webpack.js"
     },
     "./rspack": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/rspack.js"
+      "types": "./dist/src/rspack.d.ts",
+      "default": "./dist/src/rspack.js"
     },
     "./rsbuild": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/rsbuild.js"
+      "types": "./dist/src/rsbuild.d.ts",
+      "default": "./dist/src/rsbuild.js"
     },
     "./esbuild": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/esbuild.js"
+      "types": "./dist/src/esbuild.d.ts",
+      "default": "./dist/src/esbuild.js"
     },
     "./farm": {
-      "types": "./src/adapters.d.ts",
-      "default": "./src/farm.js"
+      "types": "./dist/src/farm.d.ts",
+      "default": "./dist/src/farm.js"
     }
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test test/config.test.js test/raw.test.js test/unplugin.test.js"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.adapters.json && tsc -p tsconfig.test.json --noEmit && tsc -p test/types",
+    "test": "tsc -p tsconfig.test.json && node --test dist/test/config.test.js dist/test/raw.test.js dist/test/unplugin.test.js"
   },
   "license": "MIT",
   "dependencies": {

@@ -1,0 +1,8 @@
+{
+  "extends": ["./tsconfig.json", "@krasl/workspace-config/typescript/node-tools.json"],
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".tools"
+  },
+  "include": ["language-plugins.ts", "scripts/**/*.ts", "test/**/*.ts"]
+}

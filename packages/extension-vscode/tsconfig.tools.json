@@ -1,0 +1,11 @@
+{
+  "extends": [
+    "@krasl/workspace-config/typescript/base.json",
+    "@krasl/workspace-config/typescript/node-tools.json"
+  ],
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": ".tools"
+  },
+  "include": ["scripts/**/*.mts"]
+}

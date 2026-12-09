@@ -1,6 +1,6 @@
 // Types for compiler internals that @krasl/krasl does not export (its public entry points ship
 // their own .d.ts).
-// `krasl-lexer` is an esbuild alias for a file the package does not export (see scripts/build.mjs).
+// `krasl-lexer` is an esbuild alias for a file the package does not export (see scripts/build.mts).
 // The type system (analysis, inference, checking) comes from `@krasl/krasl/types`.
 
 declare module 'krasl-lexer' {

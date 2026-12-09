@@ -142,7 +142,7 @@ Every setting can be given as a flag or an environment variable:
 
 - **`krasl_run` is arbitrary code execution.** Krasl programs can embed Python, R and JavaScript that read and write files, start processes and use the network. The server adds no sandbox beyond process isolation. Only enable it for agents and projects you trust, keep your client's per-tool approval prompt on for `krasl_run`, or run the server inside a container/VM.
 - **Turn it off** with `KRASL_MCP_ALLOW_RUN=0` (or `--no-run`): the tool is then not registered at all, and checking, compiling and the docs keep working. While it is enabled, the server prints a one-line reminder to stderr at startup (stdout is reserved for the protocol), which most clients show in their MCP server log.
-- **Containment:** every run is a separate `node <krasl>/bin/krasl.js <file>` process, never inside the server, so crashes, hangs and memory blowups don't take the server down. On timeout the whole process tree (including Python and R host processes) is killed. Output beyond the cap is discarded.
+- **Containment:** every run is a separate `node <krasl-cli> <file>` process, never inside the server, so crashes, hangs and memory blowups don't take the server down. On timeout the whole process tree (including Python and R host processes) is killed. Output beyond the cap is discarded.
 - **Working directory:** inline `source` runs in a new temporary directory that is deleted afterwards, unless the caller passes `cwd` (or you set `--cwd`). This only changes the default for relative paths; it doesn't stop code from reaching the rest of the filesystem.
 - **File access:** `path` and `cwd` arguments let a caller read `.krasl` files and pick directories anywhere the user can. Use `--no-paths` to accept inline source only.
 - `krasl_check` and `krasl_compile` only parse and generate code; they never execute it.
@@ -157,12 +157,12 @@ const server = createServer({ allowRun: false, defaultTimeoutMs: 10_000 });
 await server.connect(new StdioServerTransport());
 ```
 
-`createServer(options)` returns an `McpServer` from `@modelcontextprotocol/sdk` that you can connect to any transport. The helpers `checkSource`, `compileSource`, `runKrasl` and `ContentStore` are exported too (types in `src/index.d.ts`).
+`createServer(options)` returns an `McpServer` from `@modelcontextprotocol/sdk` that you can connect to any transport. The package also exports `checkSource`, `compileSource`, `runKrasl`, and `ContentStore`, with declarations emitted from the TypeScript source.
 
 ## Development
 
 ```sh
-npm run build -w @krasl/mcp   # bundle apps/docs/content/*.md and examples/*.krasl into docs/ and examples/
+npx turbo run build --filter=@krasl/mcp  # build MCP and its dependencies, then copy docs and examples
 npm test -w @krasl/mcp        # end-to-end tests over stdio
 ```
 

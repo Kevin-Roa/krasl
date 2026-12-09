@@ -1,6 +1,4 @@
-// Type tests (never executed): every declaration in src/index.d.ts must accept the implementation that
-// src/index.js re-exports. (src/index.js itself is shadowed by index.d.ts, so its re-exports are imported
-// from the implementation modules directly.)
+// Verify the public declarations emitted from the server entry point match the implementation types.
 import type * as api from '@krasl/mcp';
 import * as config from '../../src/config.js';
 import * as content from '../../src/content.js';
@@ -19,8 +17,9 @@ export const runKrasl: typeof api.runKrasl = runner.runKrasl;
 export const findKraslBin: typeof api.findKraslBin = runner.findKraslBin;
 export const environmentReport: typeof api.environmentReport = environment.environmentReport;
 export const PRIMER: typeof api.PRIMER = primer.PRIMER;
-export const store: api.ContentStore = new content.ContentStore({ docsDir: 'docs' });
-export const Store: new (dirs?: { docsDir?: string; examplesDir?: string }) => api.ContentStore = content.ContentStore;
+type PublicStore = Pick<api.ContentStore, keyof api.ContentStore>;
+export const store: PublicStore = new content.ContentStore({ docsDir: 'docs' });
+export const Store: new (...args: ConstructorParameters<typeof api.ContentStore>) => PublicStore = content.ContentStore;
 
 // the option / result shapes are the same both ways
 ok<Equal<api.KraslMcpOptions, config.KraslMcpOptions>>();

@@ -1,0 +1,6 @@
+{
+  "extends": "./node-tools.json",
+  "compilerOptions": {
+    "declaration": true
+  }
+}

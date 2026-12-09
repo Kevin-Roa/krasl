@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.build.json",
+  "include": [
+    "test/*.ts",
+    "test/bundle/*.ts"
+  ]
+}
