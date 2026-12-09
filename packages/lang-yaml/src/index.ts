@@ -5,6 +5,7 @@ const plugin: LanguagePlugin = {
   id: 'yaml',
   aliases: ['yml'],
   apiVersion: 1,
+  syntax: { scan: 'yaml', extensions: ['.yaml', '.yml'] },
   transform({ source }) {
     const doc = parseDocument(source, { schema: 'core', uniqueKeys: true, stringKeys: true, prettyErrors: false });
     const problem = doc.errors[0] || doc.warnings[0];

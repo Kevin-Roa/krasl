@@ -6,6 +6,7 @@ const plugin: LanguagePlugin = {
   id: 'html',
   apiVersion: 1,
   resultType: 'string',
+  syntax: { scan: 'markup', extensions: ['.html'] },
   transform({ source }) {
     const diagnostics: { first?: ParserError } = {};
     parseFragment(source, { onParseError(error) { diagnostics.first ??= error; } });

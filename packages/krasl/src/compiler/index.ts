@@ -1,5 +1,6 @@
 // Krasl compiler entry point: source -> { code, map, blocks, langs }.
 // Same as compile.js, with sucrase wired in as the default TypeScript/JSX transform.
+import { readFileSync } from 'node:fs';
 import { compile as compileCore, compileAsync as compileCoreAsync } from './compile.js';
 import { tsTransform } from './ts.js';
 import { compileOptions } from '../config/normalize.js';
@@ -24,7 +25,7 @@ function withTsTransform(opts: import('./options.js').CompileOptions) {
   let t = opts.tsTransform;
   if (t === undefined && opts.languages) t = compileOptions({ languages: opts.languages }).tsTransform;
   if (t === undefined || t === 'sucrase') t = tsTransform;
-  return { ...opts, tsTransform: t };
+  return { ...opts, readFile: opts.readFile ?? ((path: string) => readFileSync(path, 'utf8')), tsTransform: t };
 }
 
 export type * from './options.js';

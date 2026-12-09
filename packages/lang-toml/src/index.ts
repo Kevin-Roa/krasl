@@ -12,6 +12,7 @@ function toValue(value: TomlValue): LanguageValue {
 const plugin: LanguagePlugin = {
   id: 'toml',
   apiVersion: 1,
+  syntax: { scan: 'toml', extensions: ['.toml'] },
   transform({ source }) {
     try {
       return { kind: 'value', value: toValue(parse(source, { integersAsBigInt: 'asNeeded' })) };

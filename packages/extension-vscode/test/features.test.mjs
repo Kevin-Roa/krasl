@@ -597,6 +597,25 @@ test('completion offers keys inside destructuring patterns from annotations, sou
   assert.ok(!defaults.some((item) => item.label === 'runnable'));
 });
 
+test('JSX and TSX opening tags complete component props and intrinsic attributes', async () => {
+  const doc = s.open('jsx-prop-completion.krasl', [
+    'fn Button({label, disabled}: {label: str, disabled: bool}) { jsx { <button>{label}</button> } }',
+    'fn Card({title}) { tsx { <section>{title}</section> } }',
+    'fn view() {',
+    '  jsx { <Button  /> }',
+    '  tsx { <Card  /> }',
+    '  jsx { <button  /> }',
+    '}',
+  ].join('\n'));
+  await doc.wait;
+  const button = items(await s.req('textDocument/completion', at(doc, '<Button ', '<Button '.length))).map((item) => item.label);
+  assert.ok(button.includes('label') && button.includes('disabled'), button.join(','));
+  const card = items(await s.req('textDocument/completion', at(doc, '<Card ', '<Card '.length))).map((item) => item.label);
+  assert.ok(card.includes('title'), card.join(','));
+  const element = items(await s.req('textDocument/completion', at(doc, '<button ', '<button '.length))).map((item) => item.label);
+  assert.ok(element.includes('disabled') && element.includes('className') && element.includes('children') && element.includes('onClick'), element.slice(0, 40).join(','));
+});
+
 test('JSX values and intrinsic tags have types, and JSX.Element completes in annotations', async () => {
   const doc = s.open('jsx-element-types.krasl', [
     'fn View() { jsx { <svg width={18}><circle /></svg> } }',

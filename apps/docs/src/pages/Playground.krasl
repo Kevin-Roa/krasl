@@ -41,6 +41,8 @@ fn initial_code(route: Route) -> str {
   EXAMPLES[0].code
 }
 
+
+
 export fn Playground({route}: RouteProps) -> Element {
   let [code, setCode] = useState(() => initial_code(route))
   let [out, setOut] = useState([])        # list[OutputChunk]
@@ -103,7 +105,7 @@ export fn Playground({route}: RouteProps) -> Element {
   let lines = out.map(([text, cls], i) => jsx`<span key={i} className={cls}>{text}</span>`)
   let [state, label] = status
 
-  jsx {
+  tsx {
     <div className="play">
       <section className="pane">
         <div className="pane-bar">
@@ -121,10 +123,13 @@ export fn Playground({route}: RouteProps) -> Element {
         <div className="pane-bar">
           <span className="title">output</span>
           <span className="status"><i className={"dot " + state} />{label}</span>
-          <button className="small" onClick={() => setOut([])}>Clear</button>
+          <button className="small" onClick={() => {setOut([]);
+            t()
+          }}>Clear</button>
         </div>
         <pre className="out" ref={outRef}>
           {len(lines) > 0 ? lines : <span className="note">Press Run (or Ctrl+Enter). Python and R download their WebAssembly runtimes the first time they are used.</span>}
+          {test}
         </pre>
       </section>
     </div>

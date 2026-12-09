@@ -1,5 +1,6 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
+  "ui": "tui",
   "globalDependencies": [
     "packages-internal/config/typescript/*.json"
   ],
@@ -7,6 +8,7 @@
     "NODE_ENV"
   ],
   "envMode": "loose",
+  "concurrency": "100%",
   "tasks": {
     "build": {
       "dependsOn": [

@@ -73,7 +73,7 @@ Compatibility note: a triple-quoted string whose first line is a single word, su
 
 ## Language plugin embeds
 
-Put the tag before the quotes to compile the body with a registered language plugin. The opening quotes are followed by a newline, and the matching closing quotes go on their own line. Both `'''` and `"""` delimiters preserve the body's indentation and pass the text to the plugin without Krasl interpolation.
+Put the tag before the quotes to compile the body with a registered language plugin. The opening quotes are followed by a newline, and the matching closing quotes go on their own line. Both `'''` and `"""` delimiters preserve the body's indentation. Names from the surrounding Krasl scope are read with that language's own rules.
 
 ```krasl
 let settings = json'''
@@ -82,7 +82,7 @@ let settings = json'''
 print(settings.title)
 ```
 
-See [Language plugins](language-plugins.md) for the format list, installation, and examples.
+The [Plugins](language-plugins.md) section covers installation, the shared forms, and one page for each format.
 
 ## Bindings
 
@@ -275,6 +275,7 @@ use r ggplot2                          # R package (attached, like library())
 use r "./model.R" as model             # R script, sourced into its own environment
 use lua "./util.lua" as util           # Lua file
 use lua "inspect"                      # Lua module on package.path / lua_modules
+use json "./settings.json" { title }   # language-plugin file; see [Language plugins](language-plugins.md)
 
 export let version = "1.0"
 export fn helper() { }

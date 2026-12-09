@@ -41,10 +41,11 @@ interface LanguageCheckOptions {
   disabledLangs?: string[];
   tsTransform?: boolean;
   onEmbed?: (node: LanguageEmbed) => void;
+  onUse?: (node: Extract<Statement, { type: 'Use' }>) => void;
 }
 
 /** Collect foreign languages and report disabled code at its first occurrence. */
-export function checkLanguages(ast: Program, { file = '<krasl>', src = '', disabledLangs = [], tsTransform = true, onEmbed }: LanguageCheckOptions = {}): string[] {
+export function checkLanguages(ast: Program, { file = '<krasl>', src = '', disabledLangs = [], tsTransform = true, onEmbed, onUse }: LanguageCheckOptions = {}): string[] {
   const used = new Set<ForeignLang>();
   const disabled = new Set(disabledLangs);
   const seen = new Set<object>();
@@ -56,6 +57,7 @@ export function checkLanguages(ast: Program, { file = '<krasl>', src = '', disab
     const n = value as Partial<ForeignBody> & { type?: string; line?: number; col?: number };
     if (n.type === 'LanguageEmbed') { onEmbed?.(value as LanguageEmbed); return; }
     const use = n.type === 'Use' ? value as Extract<Statement, { type: 'Use' }> : undefined;
+    if (use) onUse?.(use);
     if (use && !use.alias && use.names?.length && use.names.every((name) => name.typeOnly)) return;
     const ln = n.line0 || n.line || line;
     const lang = n.lang;
@@ -129,6 +131,12 @@ function compileInput(src: string, opts: CompileOptions) {
       }
       plugins ??= new Map();
       if (!plugins.has(plugin)) plugins.set(plugin, node);
+    },
+    onUse(use) {
+      const plugin = opts.languageRegistry?.get(use.lang);
+      if (!plugin || isForeignLang(use.lang)) return;
+      plugins ??= new Map();
+      if (!plugins.has(plugin)) plugins.set(plugin, { type: 'LanguageEmbed', tag: use.lang, source: '', sourceLine: use.line, line: use.line, col: use.col, pos: use.pos, form: 'file' });
     },
   });
   return { file, tsTransform, ast, plugins, langs };

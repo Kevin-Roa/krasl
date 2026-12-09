@@ -80,7 +80,14 @@ test('docs navigation and playground share the language plugin configuration', a
   const { PAGES } = await vite.ssrLoadModule('/src/lib/docs_pages.krasl') as { PAGES: DocPage[] };
   assert.equal(PAGES[0].slug, 'getting-started');
   assert.equal(PAGES.find(page => page.slug === 'language')?.title, 'Language reference');
+  assert.equal(PAGES.find(page => page.slug === 'language-plugins')?.group, 'Plugins');
   assert.match(PAGES.find(page => page.slug === 'language-plugins')?.source ?? '', /^# Language plugins\b/);
+  const pluginPages = ['plugin-json', 'plugin-yaml', 'plugin-toml', 'plugin-css', 'plugin-scss', 'plugin-html', 'plugin-svg', 'plugin-markdown', 'plugin-mdx', 'plugin-jsx', 'plugin-tsx'];
+  for (const slug of pluginPages) {
+    const page = PAGES.find(item => item.slug === slug);
+    assert.equal(page?.group, 'Plugins', slug);
+    assert.match(page?.source ?? '', /^# /);
+  }
   assert.ok(PAGES.every(page => page.source.startsWith('# ')));
 
   const { EXAMPLES } = await vite.ssrLoadModule('/src/lib/playground_examples.krasl') as { EXAMPLES: PlaygroundExample[] };

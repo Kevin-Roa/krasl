@@ -1,5 +1,5 @@
 # Where Krasl lives outside this site: the repository, the npm packages and the editor extension.
-use js "../../../../packages/krasl/package.json" {version}
+use json "../../../../packages/krasl/package.json" {version}
 
 export let VERSION: str = version
 

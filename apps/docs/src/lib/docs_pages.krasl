@@ -10,12 +10,45 @@ let NAVIGATION: list[DocPageMeta] = yaml'''
 - slug: language
   title: Language reference
   group: Krasl
-- slug: language-plugins
-  title: Language plugins
-  group: Krasl
 - slug: types
   title: Type system
   group: Krasl
+- slug: language-plugins
+  title: Language plugins
+  group: Plugins
+- slug: plugin-json
+  title: JSON
+  group: Plugins
+- slug: plugin-yaml
+  title: YAML
+  group: Plugins
+- slug: plugin-toml
+  title: TOML
+  group: Plugins
+- slug: plugin-css
+  title: CSS
+  group: Plugins
+- slug: plugin-scss
+  title: SCSS
+  group: Plugins
+- slug: plugin-html
+  title: HTML
+  group: Plugins
+- slug: plugin-svg
+  title: SVG
+  group: Plugins
+- slug: plugin-markdown
+  title: Markdown
+  group: Plugins
+- slug: plugin-mdx
+  title: MDX
+  group: Plugins
+- slug: plugin-jsx
+  title: JSX
+  group: Plugins
+- slug: plugin-tsx
+  title: TSX
+  group: Plugins
 - slug: interop
   title: Interop
   group: Polyglot

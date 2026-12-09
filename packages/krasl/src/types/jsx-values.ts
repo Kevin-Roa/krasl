@@ -10,6 +10,36 @@ const tagName = /^<([A-Za-z_$][\w$.:-]*)/;
 const whitespace = (code: string,  at: number) => /^\s*/.exec(code.slice(at))?.[0].length ?? 0;
 const isIntrinsic = (tag: string) => !tag.includes('.') && (/^[a-z]/.test(tag) || tag.includes('-'));
 
+/** The opening tag surrounding `offset`, when the cursor is past the tag name and not inside `{...}`. */
+export function jsxOpeningTag(code: string, offset: number): { name: string; intrinsic: boolean; used: Set<string>; inValue: boolean } | null {
+  let i = Math.min(offset, code.length);
+  let braces = 0;
+  while (i > 0) {
+    i--;
+    const c = code[i];
+    if (c === '}') braces++;
+    else if (c === '{') { if (braces === 0) return null; braces--; }
+    else if (braces === 0 && (c === '<' || c === '>')) break;
+  }
+  if (code[i] !== '<' || code[i + 1] === '/') return null;
+  const open = /^<\s*([A-Za-z_$][\w$.:-]*)/.exec(code.slice(i));
+  if (!open) return null;
+  const nameEnd = i + open[0].length;
+  if (offset <= nameEnd) return null;
+  const body = code.slice(nameEnd, offset);
+  let quote = '';
+  for (const c of body) {
+    if (quote) { if (c === quote) quote = ''; }
+    else if (c === '"' || c === "'") quote = c;
+  }
+  const used = new Set<string>();
+  for (const attr of body.matchAll(/([A-Za-z_$][\w$:-]*)/g)) {
+    const end = (attr.index ?? 0) + attr[1].length;
+    if (end < body.length && /^\s*(=|[\s/>])/.test(body.slice(end))) used.add(attr[1]);
+  }
+  return { name: open[1], intrinsic: isIntrinsic(open[1]), used, inValue: !!quote || /=\s*$/.test(body) };
+}
+
 export function jsxTagAt(code: string, offset: number): {name: string, start: number, end: number, intrinsic: boolean} | null {
   let tag: {name: string, start: number, end: number, intrinsic: boolean} | null = null;
   scanForeign('js', code, 0, { jsx: true, onJsxTag(name, start, end) {

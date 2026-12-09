@@ -356,6 +356,10 @@ export interface InferHost {
   foreignDeclarations?(a: Analysis, region: Region): TypedExport | null;
   /** Element type declared by an alternate JSX runtime. Null uses the React shape. */
   jsxRuntimeType?(a: Analysis, source?: string): Type | null;
+  /** Absolute path of the file this analysis belongs to. */
+  fileOf?(a: Analysis): string | null;
+  /** Read a plugin language file. Null when the file is missing. */
+  readFile?(file: string): string | null;
 }
 
 export interface TypedExport {

@@ -19,7 +19,8 @@ import type { TsTransform } from '@krasl/krasl/config';
 import { createLanguageRegistry } from '@krasl/krasl/language';
 import { compile, compileAsync } from '@krasl/krasl/compiler';
 import { compileAsync as browserCompile } from '@krasl/krasl/browser';
-import { checkSource } from '@krasl/krasl/types';
+import { analyze, checkSource, getInferHost, inferFor, jsxOpeningTag, setInferHost, show } from '@krasl/krasl/types';
+import { checkFile, createNodeHost } from '@krasl/krasl/types/node';
 
 const languageRegistry = createLanguageRegistry([css, html, json, md, mdx, scss, svg, toml, yaml]);
 const runtimeUrl = import.meta.resolve('@krasl/krasl/runtime');
@@ -150,6 +151,150 @@ test('MDX uses host import resolution and maps generated expressions to source',
   assert.equal(element.props.children.at(-1), 42);
   assert.ok(specs.includes('react/jsx-runtime') && specs.includes(path));
   assert.ok(lineMap.includes(6));
+});
+
+function shown(src: string, name = 'value') {
+  const analysis = analyze(src, { languageRegistry });
+  const sym = analysis.symbols.find((item) => item.name === name);
+  assert.ok(sym, name);
+  return show(inferFor(analysis).typeOfSym(sym));
+}
+
+test('plugin values, scope holes, and file imports have checked types', (t) => {
+  assert.equal(shown(`let title = "Handbook"\nlet value = ${embed('json', '{ "title": title, "label": "title", "count": 3 }')}`), '{title: "Handbook", label: "title", count: 3}');
+  assert.equal(shown(`let value = ${embed('css', 'p { color: red; }')}`), 'str');
+  assert.equal(shown('fn greet(name: str) json {\n  { "hello": name }\n}\nlet value = greet'), 'fn(name: str) -> {hello: str}');
+  assert.equal(shown(`let value = ${embed('mdx', '# Hello')}`), 'fn(props?: dict[str, any]) -> JSX.Element');
+  const issues = checkSource(`let value = ${embed('json', '{ "title": "Hi" }')}\nlet missing = value.missing`, { languageRegistry });
+  assert.ok(issues.some((issue) => issue.code === 'unknown-member'));
+  const dir = mkdtempSync(join(tmpdir(), 'krasl-plugin-types-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'app.krasl');
+  writeFileSync(join(dir, 'settings.json'), '{"title":"Handbook","draft":true}\n');
+  const src = 'use json "./settings.json" as settings\nuse json "./settings.json" { title }\nlet bad = settings.missing\n';
+  const imported = checkFile(file, { source: src, languageRegistry });
+  assert.ok(imported.some((issue) => issue.code === 'unknown-member'));
+  assert.equal(imported.filter((issue) => issue.code !== 'unknown-member').length, 0);
+  const analysis = analyze(src, { languageRegistry });
+  const host = createNodeHost({ languageRegistry });
+  host.register(analysis, file);
+  const previous = getInferHost();
+  setInferHost(host);
+  try {
+    const typeOf = (name: string) => show(inferFor(analysis).typeOfSym(analysis.symbols.find((item) => item.name === name)!));
+    assert.equal(typeOf('settings'), '{title: "Handbook", draft: true}');
+    assert.equal(typeOf('title'), '"Handbook"');
+    const clause = analysis.importLists.at(-1);
+    const declared = clause && inferFor(analysis).typeDeclaration(clause.module);
+    assert.ok(declared);
+    const fields = [...inferFor(analysis).typeMembers(declared)].map(([name, member]) => [name, 'entry' in member && member.entry.value() ? show(member.entry.value()!) : '']);
+    assert.deepEqual(fields.sort(), [['draft', 'true'], ['title', '"Handbook"']]);
+  } finally {
+    setInferHost(previous);
+  }
+});
+
+test('jsx opening tags locate component props and intrinsic attributes', () => {
+  const src = 'fn Button({label}: {label: str}) {}\nlet view = jsx { <Button  /> }\nlet icon = jsx { <button disabled className="go" /> }\n';
+  const analysis = analyze(src);
+  const button = analysis.regions.find((region) => region.jsx && analysis.src.slice(region.start, region.end).includes('<Button'));
+  const intrinsic = analysis.regions.find((region) => region.jsx && analysis.src.slice(region.start, region.end).includes('<button'));
+  assert.ok(button && intrinsic);
+  const componentAt = analysis.src.indexOf('<Button ') + '<Button '.length;
+  const component = jsxOpeningTag(analysis.src.slice(button.start, button.end), componentAt - button.start);
+  assert.equal(component?.name, 'Button');
+  assert.equal(component?.intrinsic, false);
+  assert.equal(component?.inValue, false);
+  const fn = inferFor(analysis).valueTypeAt('Button', componentAt);
+  assert.equal(fn.k, 'fn');
+  assert.equal(fn.k === 'fn' ? show(fn.params?.[0]?.type ?? { k: 'unknown' }) : '', '{label: str}');
+  const written = '<button disabled className="go"';
+  const attrAt = analysis.src.indexOf(written) + written.length;
+  const tag = jsxOpeningTag(analysis.src.slice(intrinsic.start, intrinsic.end), attrAt - intrinsic.start);
+  assert.equal(tag?.name, 'button');
+  assert.equal(tag?.intrinsic, true);
+  assert.ok(tag?.used.has('disabled') && tag?.used.has('className'));
+  const valueAt = analysis.src.indexOf('className="') + 'className="'.length;
+  assert.equal(jsxOpeningTag(analysis.src.slice(intrinsic.start, intrinsic.end), valueAt - intrinsic.start)?.inValue, true);
+});
+
+test('yaml plain scalars keep hyphens and still read a whole value name', async () => {
+  const src = [
+    'let label = "Type system"',
+    "export let nav = yaml'''",
+    '- slug: plugin-json',
+    '  title: label',
+    "'''",
+  ].join('\n');
+  const { code } = compile(src, { languageRegistry, runtimeUrl });
+  assert.doesNotMatch(code, /\(json\)/);
+  assert.deepEqual((await moduleFor(code)).nav, [{ slug: 'plugin-json', title: 'Type system' }]);
+});
+
+test('a type-only import does not capture its module name inside a plugin embed', async () => {
+  const src = [
+    'use ts "./types.ts" { type Page }',
+    "export let nav = yaml'''",
+    '- slug: types',
+    '  title: Type system',
+    "'''",
+  ].join('\n');
+  const { code } = compile(src, { languageRegistry, runtimeUrl });
+  assert.doesNotMatch(code, /\(types\)/);
+  assert.deepEqual((await moduleFor(code)).nav, [{ slug: 'types', title: 'Type system' }]);
+});
+
+test('plugins match core file imports, definitions, blocks, lines, and expressions', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'krasl-plugin-import-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'settings.json'), '{"title":"Handbook","draft":true}\n');
+  writeFileSync(join(dir, 'page.mdx'), '# Hello\n');
+  const file = join(dir, 'app.krasl');
+  const src = [
+    'let title = "Handbook"',
+    'fn greet(name) json {',
+    '  { "hello": name }',
+    '}',
+    'fn later() json { { "hello": title } }',
+    'let block = json {',
+    '  { "title": title, "label": "title" }',
+    '}',
+    'let line = json> {"title": title}',
+    'let inline = json`{"title": title}`',
+    'let site = yaml { title: title }',
+    'let styled = css { p { color: title; } }',
+    'let note = html { <p>{title}</p> }',
+    'let prose = md { Hello {title} }',
+    'let Page = mdx { {title} }',
+    'use json "./settings.json" as settings',
+    'use json "./settings.json" { draft }',
+    'use mdx "./page.mdx" as Doc',
+    'export let value = { greet: greet("Ada"), later: later(), block, line, inline, site, styled, note, prose, page: Page({}), doc: Doc({}), draft, settings }',
+  ].join('\n');
+  const { code, plugins, dependencies } = compile(src, {
+    languageRegistry, runtimeUrl, file,
+    resolveImport: (spec) => spec.startsWith('.') ? spec : import.meta.resolve(spec),
+  });
+  const value = (await moduleFor(code)).value as Record<string, unknown>;
+  assert.deepEqual(plugins.slice().sort(), ['css', 'html', 'json', 'md', 'mdx', 'yaml']);
+  assert.ok(dependencies?.some((item) => item.endsWith('settings.json')) && dependencies.some((item) => item.endsWith('page.mdx')));
+  assert.deepEqual(value.greet, { hello: 'Ada' });
+  assert.deepEqual(value.later, { hello: 'Handbook' });
+  assert.deepEqual(value.block, { title: 'Handbook', label: 'title' });
+  for (const item of [value.line, value.inline]) assert.deepEqual(item, { title: 'Handbook' });
+  assert.deepEqual(value.site, { title: 'Handbook' });
+  assert.match(text(value.styled), /color:\s*Handbook/);
+  assert.match(text(value.note), /<p>Handbook<\/p>/);
+  assert.match(text(value.prose), /Hello Handbook/);
+  const page = value.page as { props: { children: unknown } };
+  const doc = value.doc as { props: { children: unknown } };
+  assert.equal(page.props.children, 'Handbook');
+  assert.match(JSON.stringify(doc.props.children), /Hello/);
+  assert.equal(value.draft, true);
+  assert.deepEqual(value.settings, { title: 'Handbook', draft: true });
+  assert.throws(() => compile('use json "./settings.json" { missing }\n', { languageRegistry, file }), /not defined/);
+  assert.throws(() => compile('use json "settings.json"\n', { languageRegistry, file }), /relative path/);
+  assert.throws(() => compile('use mdx "./page.mdx" { Hello }\n', { languageRegistry, file }), /named values/);
 });
 
 test('a trusted JS config enables JSON in the CLI and transitive Node imports', (t) => {

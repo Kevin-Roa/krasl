@@ -295,12 +295,13 @@ fn Tools() -> Element {
   jsx { <div className="tools">{cards}</div> }
 }
 
+
 export fn Home() -> Element {
   let features = FEATURES.map(([Icon, title, text]) => jsx`
     <div className="feature" key={title}><div className="ico"><Icon /></div><h3>{title}</h3><p>{text}</p></div>`)
 
   jsx {
-    <div className="home">
+    <div className="home" >
       <section className="hero">
         <div>
           <h1>Write Krasl.<br />Borrow <Swap />.</h1>

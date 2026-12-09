@@ -2,6 +2,8 @@ import { KEYWORDS, LANG_ALIASES } from './compiler/syntax-names.js';
 
 export const LANGUAGE_PLUGIN_API_VERSION = 1;
 
+const PLUGIN_SCANS = new Set(['js', 'json', 'yaml', 'toml', 'css', 'scss', 'markup', 'md', 'mdx']);
+
 
 class Registry implements LanguageRegistry {
   #tags: Map<string, Readonly<LanguagePlugin>> = new Map();
@@ -13,10 +15,14 @@ class Registry implements LanguageRegistry {
       if (plugin?.apiVersion !== LANGUAGE_PLUGIN_API_VERSION) {
         throw new TypeError(`krasl: language plugin '${plugin?.id ?? '<unknown>'}' requires an unsupported API version`);
       }
-      const { id, aliases = [], transform, load } = plugin;
+      const { id, aliases = [], transform, load, syntax } = plugin;
       if (!Array.isArray(aliases) || (transform !== undefined && typeof transform !== 'function')
         || (load !== undefined && typeof load !== 'function') || (transform === undefined) === (load === undefined)) {
         throw new TypeError(`krasl: language plugin '${id}' must have exactly one transform or loader and an optional aliases array`);
+      }
+      if (syntax !== undefined && (typeof syntax !== 'object' || !syntax || !PLUGIN_SCANS.has(syntax.scan)
+        || (syntax.extensions !== undefined && (!Array.isArray(syntax.extensions) || syntax.extensions.some((ext) => typeof ext !== 'string' || !/^\.[A-Za-z0-9.]+$/.test(ext)))))) {
+        throw new TypeError(`krasl: language plugin '${id}' has an invalid syntax profile`);
       }
       const descriptor = Object.freeze({ ...plugin, aliases: Object.freeze([...aliases]) });
       for (const tag of [id, ...aliases]) {
@@ -107,6 +113,20 @@ interface LanguagePluginMetadata {
   readonly resultType?: 'string';
   /** Optional language mode and virtual filename extension for editor request forwarding. */
   readonly editor?: { readonly languageId: string; readonly extension?: string };
+  /**
+   * How blocks, lines, expressions, and file imports are scanned, and which Krasl bindings
+   * an embed may read. Defaults to JavaScript identifier rules and a `.<id>` file extension.
+   */
+  readonly syntax?: LanguageSyntax;
+}
+
+export type PluginScan = 'js' | 'json' | 'yaml' | 'toml' | 'css' | 'scss' | 'markup' | 'md' | 'mdx';
+
+export interface LanguageSyntax {
+  /** Lexical profile for brace matching and in-scope names. */
+  readonly scan: PluginScan;
+  /** File extensions for `use <tag> "./file"` when the path has none. The first is the default. */
+  readonly extensions?: readonly string[];
 }
 
 export type LanguagePlugin = LanguagePluginMetadata & (

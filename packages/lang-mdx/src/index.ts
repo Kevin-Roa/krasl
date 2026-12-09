@@ -60,6 +60,7 @@ function componentBody(code: string) {
 const plugin: LanguagePlugin = {
   id: 'mdx',
   apiVersion: 1,
+  syntax: { scan: 'mdx', extensions: ['.mdx'] },
   transform({ source, file, host, jsxImportSource }) {
     if (host !== 'node') return { kind: 'error', message: 'MDX compilation requires the Node compiler or a bundler' };
     try {

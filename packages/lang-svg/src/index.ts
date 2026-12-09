@@ -6,6 +6,7 @@ const plugin: LanguagePlugin = {
   id: 'svg',
   apiVersion: 1,
   resultType: 'string',
+  syntax: { scan: 'markup', extensions: ['.svg'] },
   transform({ source }) {
     const parser = new SaxesParser({ xmlns: true });
     const elements: { root?: SaxesTagNS } = {};

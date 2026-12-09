@@ -284,12 +284,14 @@ export function bracketDepth(lang: string, code: string) {
   return scanForeign(lang, code, 0).depth;
 }
 
-/** Identifiers read by foreign code (free-variable candidates), excluding member accesses and keywords. */
-export function freeIdentifiers(lang: string, code: string) {
+export interface IdentifierSpan { name: string; start: number; end: number }
+
+/** Identifiers read by foreign code, with their spans, excluding member accesses and keywords. */
+export function freeIdentifierSpans(lang: string, code: string): IdentifierSpan[] {
   lang = LANG_ALIASES[lang] || lang;
   const kw = (Object.hasOwn(KEYWORDS, lang) ? KEYWORDS[lang] : undefined) ?? new Set<string>();
   const { tokens } = scanForeign(lang, code, 0);
-  const out = new Set<string>();
+  const out: IdentifierSpan[] = [];
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
     if (t.t !== 'id' || kw.has(t.v)) continue;
@@ -309,9 +311,14 @@ export function freeIdentifiers(lang: string, code: string) {
     // object keys in JS ({a: 1}) and Lua tables ({a = 1})
     if ((lang === 'js' || lang === 'ts') && nextTok && nextTok.t === 'op' && nextTok.v === ':' && findOpener(tokens, k) === '{') continue;
     if (lang === 'lua' && nextTok && nextTok.t === 'op' && nextTok.v === '=' && findOpener(tokens, k) === '{') continue;
-    out.add(t.v);
+    out.push({ name: t.v, start: t.s, end: t.s + t.v.length });
   }
   return out;
+}
+
+/** Identifiers read by foreign code (free-variable candidates), excluding member accesses and keywords. */
+export function freeIdentifiers(lang: string, code: string) {
+  return new Set(freeIdentifierSpans(lang, code).map((span) => span.name));
 }
 
 function findOpener(tokens: ForeignToken[], k: number) {

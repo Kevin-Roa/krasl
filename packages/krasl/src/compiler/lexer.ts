@@ -1,7 +1,11 @@
 import type { Interpolation, Token, TokenKind, TokenOf, TokenValues } from './ast.js';
 // Krasl lexer. Produces tokens on demand so the parser can switch the lexer into
 // "foreign" mode when it encounters embedded Python / R / Lua / JS / TS code.
+import type { PluginScan } from '../language.js';
 import { LANG_ALIASES, findBlockEnd, bracketDepth, dedent, scanForeign } from './foreign.js';
+import { scanPlugin } from './plugin-syntax.js';
+
+export interface LexerPlugins { has(tag: string): boolean; scan(tag: string): PluginScan }
 
 import { KEYWORDS } from './syntax-names.js';
 export { KEYWORDS } from './syntax-names.js';
@@ -54,8 +58,9 @@ export class Lexer {
   prevValue: Token['v'];
   noForeignBlock: boolean;
   allowUnterminatedEmbeds: boolean;
+  plugins: LexerPlugins | undefined;
 
-  constructor(src: string, file?: string) {
+  constructor(src: string, file?: string, plugins?: LexerPlugins) {
     this.src = src.replace(/\r\n/g, '\n');
     this.file = file;
     this.pos = 0;
@@ -65,6 +70,7 @@ export class Lexer {
     this.prevValue = null;
     this.noForeignBlock = false; // set by the parser in condition contexts
     this.allowUnterminatedEmbeds = false;
+    this.plugins = plugins;
     if (this.src.startsWith('#!')) { while (this.pos < this.src.length && this.src[this.pos] !== '\n') this.pos++; }
   }
 
@@ -137,7 +143,7 @@ export class Lexer {
         const open = EMBED_OPEN.exec(s);
         if (open) return this.lexLanguageEmbed(word, start, open[1], j + open[0].length);
       }
-      if (!afterDot && LANG_ALIASES[word] && s[j] !== ':' ) {
+      if (!afterDot && (LANG_ALIASES[word] || this.plugins?.has(word)) && s[j] !== ':' ) {
         const f = this.tryForeign(word, j, start);
         if (f) return f;
       }
@@ -306,10 +312,17 @@ export class Lexer {
   // Detect `py> ...`, `py { ... }`, `` py`...` `` right after a language tag word.
   tryForeign(word: string, j: number, start: number): TokenOf<'foreign'> | null {
     const s = this.src;
-    const lang = LANG_ALIASES[word];
+    const builtin = LANG_ALIASES[word];
+    const plugin = !builtin && this.plugins?.has(word) ? word : undefined;
+    const lang = builtin || plugin;
     if (!lang) return null;
+    const scan = plugin ? this.plugins?.scan(word) : undefined;
     const jsx = word === 'jsx' || word === 'tsx';
-    const sl = jsx ? word : lang; // scanner language (JSX-aware for jsx/tsx)
+    const sl = jsx ? word : builtin || 'js'; // scanner language (JSX-aware for jsx/tsx)
+    const depthOf = (code: string) => scan ? scanPlugin(scan, code, 0).depth : bracketDepth(sl, code);
+    const stop = (code: string) => scan
+      ? scanPlugin(scan, code, 0, { stopAtClose: true, stopAtAnyClose: true })
+      : scanForeign(sl, code, 0, { stopAtClose: true, stopAtAnyClose: true });
     // line form: tag immediately followed by '>' and whitespace
     if (s[j] === '>' && (s[j + 1] === ' ' || s[j + 1] === '\t' || s[j + 1] === '\n' || j + 1 >= s.length)) {
       const lineStart = this.lineStarts[this.loc(start).line - 1];
@@ -318,16 +331,16 @@ export class Lexer {
       let end = s.indexOf('\n', k); if (end < 0) end = s.length;
       let code = s.slice(k, end);
       // `{ r> x }` on one line: the foreign line ends at an unmatched closing brace
-      const probe = scanForeign(sl, code, 0, { stopAtClose: true, stopAtAnyClose: true });
+      const probe = stop(code);
       if (!probe.unterminated) { end = k + probe.end; code = code.slice(0, probe.end); }
       const lineAt = (from: number): [string, number] => { let e = s.indexOf('\n', from); if (e < 0) e = s.length; return [s.slice(from, e), e]; };
       // continuation: unbalanced brackets, trailing backslash, or the indented suite of a python compound statement
       while (end < s.length) {
         const trimmed = code.replace(/[ \t]+$/, '');
-        if (bracketDepth(sl, code) > 0 || trimmed.endsWith('\\')) {
+        if (depthOf(code) > 0 || trimmed.endsWith('\\')) {
           const [ln, e] = lineAt(end + 1); code += '\n' + ln; end = e; continue;
         }
-        if (lang === 'py' && /:[ \t]*(#.*)?$/m.test(code)) {
+        if (!plugin && lang === 'py' && /:[ \t]*(#.*)?$/m.test(code)) {
           const [ln, e] = lineAt(end + 1);
           const ind =  (/^[ \t]*/.exec(ln) as RegExpExecArray)[0].length;
           if (ln.trim() && ind > baseIndent) { code += '\n' + ln; end = e; continue; }
@@ -337,7 +350,7 @@ export class Lexer {
       this.pos = end;
       const lines = code.split('\n');
       const body = [lines[0].trim(), ...lines.slice(1).map((l) => l.slice(Math.min(baseIndent,  (/^[ \t]*/.exec(l) as RegExpExecArray)[0].length)))].join('\n');
-      return this.mk('foreign', { lang, jsx, mode: 'line', code: body }, start);
+      return this.mk('foreign', { lang, jsx, mode: 'line', code: body, ...(plugin ? { plugin: true } : {}) }, start);
     }
     // inline form: tag`code`
     if (s[j] === '`') {
@@ -345,22 +358,36 @@ export class Lexer {
       while (k < s.length && s[k] !== '`') { if (s[k] === '\\' && s[k + 1] === '`') { code += '`'; k += 2; } else code += s[k++]; }
       if (k >= s.length) throw this.error('unterminated inline foreign expression', start);
       this.pos = k + 1;
-      return this.mk('foreign', { lang, jsx, mode: 'inline', code }, start);
+      return this.mk('foreign', { lang, jsx, mode: 'inline', code, ...(plugin ? { plugin: true } : {}) }, start);
     }
     // block form: tag { ... }
     if (!this.noForeignBlock) {
       let k = j;
       while (s[k] === ' ' || s[k] === '\t') k++;
       if (s[k] === '{') {
-        const close = findBlockEnd(sl, s, k + 1);
+        const scanned = scan ? scanPlugin(scan, s, k + 1, { stopAtClose: true }) : null;
+        const close = scanned ? (scanned.unterminated ? -1 : scanned.end) : findBlockEnd(sl, s, k + 1);
         if (close < 0) throw this.error(`unterminated ${word} block (no matching '}')`, start);
         this.pos = close + 1;
         const rawCode = s.slice(k + 1, close);
         const code = dedent(rawCode);
         const firstNonWs = k + 1 + ( (/^\s*/.exec(rawCode) as RegExpExecArray)[0].length);
-        return this.mk('foreign', { lang, jsx, mode: 'block', code, line0: this.loc(firstNonWs).line }, start);
+        const indent = blockIndent(rawCode);
+        return this.mk('foreign', { lang, jsx, mode: 'block', code, line0: this.loc(firstNonWs).line, sourceColumn: indent + 1, ...(plugin ? { plugin: true } : {}) }, start);
       }
     }
     return null;
   }
+}
+
+function blockIndent(raw: string) {
+  const lines = raw.split('\n');
+  while (lines.length && lines[0].trim() === '') lines.shift();
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  let min = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    min = Math.min(min, (/^[ \t]*/.exec(line) as RegExpExecArray)[0].length);
+  }
+  return Number.isFinite(min) ? min : 0;
 }

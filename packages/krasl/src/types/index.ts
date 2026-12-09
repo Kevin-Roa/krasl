@@ -24,7 +24,7 @@ export {
 } from './infer.js';
 export { PRIMITIVE_TYPES, GENERIC_TYPES, BUILTIN_TYPE_NAMES, parseTypeText } from './typeexpr.js';
 export { typeIssues } from './checker.js';
-export { jsxTagAt } from './jsx-values.js';
+export { jsxOpeningTag, jsxTagAt } from './jsx-values.js';
 export { BUILTINS, KEYWORD_DOCS, TYPE_KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc } from './builtins.js';
 export { jsGlobal, jsGlobalNames, jsType, jsTypeNames, jsMembers, splitSig, splitTop } from './jsglobals.js';
 

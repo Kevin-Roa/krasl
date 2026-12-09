@@ -5,6 +5,7 @@ const plugin: LanguagePlugin = {
   id: 'css',
   apiVersion: 1,
   resultType: 'string',
+  syntax: { scan: 'css', extensions: ['.css'] },
   transform({ source }) {
     try {
       parse(source, { onParseError(error) { throw error; } });

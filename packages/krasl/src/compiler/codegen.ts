@@ -5,11 +5,14 @@ import { KraslSyntaxError } from './lexer.js';
 import { freeIdentifiers, definedNames, isSingleJsExpression, returnLastJsExpression, LANG_ALIASES } from './foreign.js';
 import { BUILTIN_NAMES } from './builtins-list.js';
 import { transformLanguageEmbed } from './language-embed.js';
+import type { CompiledEmbed } from './language-embed.js';
+import { pluginHoles, pluginSyntax, resolvePluginPath } from './plugin-syntax.js';
 
 import type {
   Argument, BindingPattern, Block, Expression, FunctionBody, IfStatement, LanguageEmbed, MatchPattern, Node,
   Parameter, Program, SourceLocation, Statement,
 } from './ast.js';
+import type { LanguagePlugin } from '../language.js';
 import type { CompileOptions } from './options.js';
 import type { TsTransform } from '../config-types.js';
 
@@ -76,6 +79,7 @@ export class CodeGen {
   dependencies: Set<string> | null;
   pluginImports: Map<string, string> | null;
   pluginOutput: WeakMap<LanguageEmbed, string> | null;
+  pluginCompiled: WeakMap<LanguageEmbed, CompiledEmbed> | null;
   usedBuiltins: Set<string>;
   scope: Scope;
   fnDepth: number;
@@ -92,6 +96,9 @@ export class CodeGen {
   typeNames: Set<string>;
   rootLets = new Set<string>();
   kraslIds = new Set<string>();
+  moduleBindings = new Set<string>();
+  /** Names whose initializer is being compiled, so an embed cannot read the binding it defines. */
+  initializing = new Set<string>();
   assignedIds = new Set<string>();
   foreignIds: Record<string, Set<string>> = {};
   implicitAsync = new Set<string>();
@@ -110,6 +117,7 @@ export class CodeGen {
     this.dependencies = null;
     this.pluginImports = null;
     this.pluginOutput = null;
+    this.pluginCompiled = null;
     this.usedBuiltins = new Set();
     this.scope = new Scope(null, 'module');
     this.fnDepth = 0;
@@ -173,8 +181,11 @@ export class CodeGen {
     // module-level let/var names: a builtin with the same name used before the binding (e.g.
     // `let values = values(d)`) is then read from __k.builtins instead of being destructured
     this.rootLets = new Set();
+    this.moduleBindings = new Set();
     for (const st of ast.body) {
-      if (st.type === 'Let' && st.target) for (const n of patternNames(st.target)) this.rootLets.add(n);
+      if (st.type === 'Let' && st.target) for (const n of patternNames(st.target)) { this.rootLets.add(n); this.moduleBindings.add(n); }
+      if (st.type === 'FnDecl' || st.type === 'Class' || st.type === 'Enum' || st.type === 'Namespace' || st.type === 'TypeAlias' || st.type === 'Interface') this.moduleBindings.add(st.name);
+      if (st.type === 'Use') for (const name of this.useBindingNames(st)) this.moduleBindings.add(name);
     }
     const kraslIds = new Set<string>();
     const assigned = new Set<string>();
@@ -480,6 +491,12 @@ export class CodeGen {
     const exp = s.exported ? 'export ' : '';
     const kw = mutable ? 'let' : 'const';
     const names = patternNames(s.target);
+    for (const name of names) this.initializing.add(name);
+    try { this.genLetBody(s, mutable, exp, kw, names); }
+    finally { for (const name of names) this.initializing.delete(name); }
+  }
+
+  genLetBody(s: NodeOf<'Let'>, mutable: boolean, exp: string, kw: string, names: string[]) {
     if (this.isReplRoot()) {
       if (s.target.type === 'Ident') {
         this.declare(s.target.name, { kind: s.kind, mutable, jsLet: true }, s);
@@ -1038,10 +1055,18 @@ export class CodeGen {
     if (lang === 'py' && !/[/\\]|\.py$/.test(spec)) return spec.split('.')[0];
     base = base.replace(/^node:/, '').replace(/^@[^/]+\//, '');
     base = base.split(/[/\\]/).pop() ?? base;
-    base = base.replace(/\.(krasl|kr|js|mjs|cjs|ts|mts|py|R|r|lua)$/, '');
+    base = base.replace(/\.(krasl|kr|js|mjs|cjs|ts|mts|jsx|tsx|py|pyi|R|r|lua|json|ya?ml|toml|s?css|html|svg|mdx?|markdown)$/i, '');
     base = base.replace(/[-.](\w)/g, (_, c) => c.toUpperCase()).replace(/[^\w$]/g, '_');
     if (/^\d/.test(base)) base = '_' + base;
     return base;
+  }
+
+  useBindingNames(s: NodeOf<'Use'>) {
+    const names = s.names?.filter((name) => !name.typeOnly).map((name) => name.as) ?? [];
+    if (s.alias) names.push(s.alias);
+    // A type-only import is erased, so its filename must not become a runtime binding.
+    else if (!s.names) names.push(this.defaultAlias(s.lang, s.spec));
+    return names;
   }
 
   genUse(s: NodeOf<'Use'>) {
@@ -1051,6 +1076,8 @@ export class CodeGen {
       if (!names.length && !s.alias) return;
       s = { ...s, names };
     }
+    const plugin = s.lang !== 'krasl' && !LANG_ALIASES[s.lang] ? this.opts.languageRegistry?.get(s.lang) : undefined;
+    if (plugin) return this.genPluginUse(s, plugin);
     const top = this.fnDepth === 0 && this.scope.kind === 'module';
     const lang = s.lang;
     if (lang !== 'krasl' && lang !== 'js' && lang !== 'ts') {
@@ -1122,6 +1149,61 @@ export class CodeGen {
   }
 
   maybeAwait(lang: string) { return this.asyncLangs.has(lang) ? 'await ' : ''; }
+
+  scopeExpr(name: string) {
+    if (this.initializing.has(name)) return undefined;
+    if (this.scope.lookup(name)) return this.ref(name);
+    if (this.moduleBindings.has(name)) return this.repl ? `__s.${name}` : mangle(name);
+    if (BUILTIN_NAMES.has(name) && !this.rootLets.has(name)) {
+      this.usedBuiltins.add(name);
+      return mangle(name);
+    }
+    return undefined;
+  }
+
+  genPluginUse(s: NodeOf<'Use'>, plugin: Readonly<LanguagePlugin>) {
+    const syntax = pluginSyntax(plugin);
+    const extensions = syntax.extensions ?? [`.${plugin.id}`];
+    let spec: string;
+    try { spec = resolvePluginPath(this.file, s.spec, s.lang, extensions); }
+    catch (error) { throw this.error(error instanceof Error ? error.message : String(error), s); }
+    let source: string;
+    try {
+      if (!this.opts.readFile) throw new Error('plugin file imports need a compiler that can read files');
+      source = this.opts.readFile(spec).replace(/\r\n/g, '\n');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw this.error(message.includes('plugin file imports') ? message : `cannot read ${s.spec}: ${message}`, s);
+    }
+    (this.dependencies ??= new Set()).add(spec);
+    const embed: LanguageEmbed = {
+      type: 'LanguageEmbed', tag: s.lang, source, sourceLine: s.line, line: s.line, col: s.col, pos: s.pos, form: 'file',
+      pluginId: plugin.id, resultType: plugin.resultType,
+    };
+    const compiled = this.compileEmbed(embed);
+    const names = s.names?.filter((name) => !name.typeOnly) ?? [];
+    if (names.length) {
+      const value = compiled.value;
+      if (compiled.kind !== 'value' || !value || typeof value !== 'object' || Array.isArray(value)) {
+        throw this.error(`${s.lang} file ${JSON.stringify(s.spec)} does not define named values; import it with 'as'`, s);
+      }
+      for (const name of names) if (!Object.hasOwn(value, name.name)) throw this.error(`'${name.name}' is not defined in ${s.spec}`, s);
+    }
+    const value = this.finishEmbed(embed, compiled);
+    const repl = this.isReplRoot();
+    const bind = (name: string, expr: string) => {
+      this.declare(name, { kind: 'import', mutable: false }, s);
+      this.emit(repl ? `__s.${name} = ${expr};` : `const ${mangle(name)} = ${expr};`, s.line);
+    };
+    if (names.length) {
+      const temp = this.temp('plugin');
+      this.emit(`const ${temp} = ${value};`, s.line);
+      for (const name of names) bind(name.as, `${temp}[${JSON.stringify(name.name)}]`);
+      if (s.alias) bind(s.alias, temp);
+      return;
+    }
+    bind(s.alias || this.defaultAlias(s.lang, spec), value);
+  }
 
   // ---------- foreign code ----------
   addBlock(b: ForeignBlock) {
@@ -1216,32 +1298,53 @@ export class CodeGen {
   }
 
   // ---------- expressions ----------
+  embedBindings(node: LanguageEmbed) {
+    if (node.form === 'file') return [];
+    const scan = pluginSyntax(this.opts.languageRegistry?.get(node.tag)).scan;
+    const bindings = [];
+    for (const name of new Set(pluginHoles(scan, node.source).map((hole) => hole.name))) {
+      const expr = this.scopeExpr(name);
+      if (expr) bindings.push({ name, expr });
+    }
+    return bindings;
+  }
+
+  compileEmbed(node: LanguageEmbed) {
+    this.pluginCompiled ??= new WeakMap();
+    const cached = this.pluginCompiled.get(node);
+    if (cached) return cached;
+    const result = transformLanguageEmbed(node, this.opts.languageRegistry, { ...this.opts, file: this.file, src: this.src }, this.embedBindings(node));
+    for (const dependency of result.dependencies || []) (this.dependencies ??= new Set()).add(dependency);
+    this.pluginCompiled.set(node, result);
+    return result;
+  }
+
+  finishEmbed(node: LanguageEmbed, result: CompiledEmbed) {
+    if (result.kind === 'value') return result.code;
+    const parameters = [], args = [];
+    for (const scope of result.scopeParams || []) { parameters.push(scope.parameter); args.push(scope.expr); }
+    for (const { specifier, parameter } of result.imports || []) {
+      this.pluginImports ??= new Map();
+      let name = this.pluginImports.get(specifier);
+      if (!name) {
+        do { name = this.temp('krasl_import'); } while (this.kraslIds?.has(name) || this.rootLets?.has(name));
+        this.pluginImports.set(specifier, name);
+      }
+      parameters.push(parameter);
+      args.push(name);
+    }
+    const body = (result.body ?? '').split('\n').map((line, i) => {
+      const origin = result.sourceLines?.[i];
+      return origin ? `${line}${MARK}${node.sourceLine + origin - 1}${MARK}` : line;
+    }).join('\n');
+    return `((${parameters.join(',')}) => {\n${body}\n})(${args.join(',')})`;
+  }
+
   genLanguageEmbed(node: LanguageEmbed) {
     this.pluginOutput ??= new WeakMap();
     const cached = this.pluginOutput.get(node);
     if (cached !== undefined) return cached;
-    const result = transformLanguageEmbed(node, this.opts.languageRegistry, { ...this.opts, file: this.file, src: this.src });
-    for (const dependency of result.dependencies || []) (this.dependencies ??= new Set()).add(dependency);
-    let code;
-    if (result.kind === 'value') code = result.code;
-    else {
-      const parameters = [], args = [];
-      for (const { specifier, parameter } of result.imports || []) {
-        this.pluginImports ??= new Map();
-        let name = this.pluginImports.get(specifier);
-        if (!name) {
-          do { name = this.temp('krasl_import'); } while (this.kraslIds?.has(name) || this.rootLets?.has(name));
-          this.pluginImports.set(specifier, name);
-        }
-        parameters.push(parameter);
-        args.push(name);
-      }
-      const body = result.body.split('\n').map((line, i) => {
-        const origin = result.sourceLines?.[i];
-        return origin ? `${line}${MARK}${node.sourceLine + origin - 1}${MARK}` : line;
-      }).join('\n');
-      code = `((${parameters.join(',')}) => {\n${body}\n})(${args.join(',')})`;
-    }
+    const code = this.finishEmbed(node, this.compileEmbed(node));
     this.pluginOutput.set(node, code);
     return code;
   }

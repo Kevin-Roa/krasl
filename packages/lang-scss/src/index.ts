@@ -16,6 +16,7 @@ const plugin: LanguagePlugin = {
   id: 'scss',
   apiVersion: 1,
   resultType: 'string',
+  syntax: { scan: 'scss', extensions: ['.scss'] },
   transform({ source, file, host }) {
     if (host !== 'node') return { kind: 'error', message: 'SCSS compilation requires the Node compiler or a bundler' };
     const url = file.startsWith('file:') ? new URL(file) : pathToFileURL(resolve(file));

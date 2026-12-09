@@ -1,6 +1,6 @@
 # React & JSX
 
-Krasl has two extra language tags for markup, `jsx` and `tsx`. Like `js` and `ts`, they compile inline, so JSX inside a Krasl file is ordinary React code with full access to Krasl variables and functions. This documentation site is written that way: every component is a `.krasl` file.
+Krasl has two extra language tags for markup, `jsx` and `tsx`. Like `js` and `ts`, they compile inline, so JSX inside a Krasl file is ordinary React code with full access to Krasl variables and functions. This documentation site is written that way: every component is a `.krasl` file. The [JSX](plugin-jsx.md) and [TSX](plugin-tsx.md) packages supply that support and are included in the standard compiler.
 
 ## A component
 

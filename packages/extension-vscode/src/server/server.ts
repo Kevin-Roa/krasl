@@ -30,7 +30,7 @@ import {
   regionAt, inString, inComment, wordAt, callContext, tokenAt, tokenIndexBefore, chainStartIn, scopeAt,
   symbolAt, BUILTINS, KEYWORD_DOCS, TYPE_KEYWORD_DOCS, LANGUAGE_TAGS, languageTagDoc, type BuiltinDoc,
   type Type, inferFor, setInferHost, show, showExpanded, callableParams, jsGlobalType, type MemberInfo, deref, nonNil, parts,
-  jsGlobal, jsGlobalNames, jsType, jsTypeNames, jsxTagAt, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES, type TypeDeclaration,
+  jsGlobal, jsGlobalNames, jsType, jsTypeNames, jsTypeMembers, jsxOpeningTag, jsxTagAt, typeIssues, type CheckMode, type Issue, BUILTIN_TYPE_NAMES, type TypeDeclaration,
 } from '@krasl/krasl/types';
 import { buildEmbeddedDocument } from './embedded';
 import { EmbeddedDocumentRequest, type EmbeddedDocumentParams, type EmbeddedDocument, FileInfoRequest, type FileInfo, WorkspaceTrustNotification } from '../shared/protocol';
@@ -152,6 +152,8 @@ setInferHost({
     foreignTypeHost.register(a, file);
     return foreignTypeHost.jsxRuntimeType?.(a, source) ?? null;
   },
+  fileOf(a) { return analysisFile.get(a) ?? null; },
+  readFile(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } },
   followImport(a, sym) {
     const file = analysisFile.get(a) ?? null;
     if (!sym.use) return null;
@@ -579,6 +581,10 @@ connection.onCompletion(async (params) => {
     if (paths) return paths;
     if (inComment(a, off)) return [];
     const region = regionAt(a, off);
+    if (region?.jsx) {
+      const props = jsxAttributeCompletions(a, region, off);
+      if (props) return props;
+    }
     if (region) {
       if (region.mode === 'plugin') return [];
       // inside foreign code, Krasl variables are passed in; the client adds the embedded
@@ -587,10 +593,6 @@ connection.onCompletion(async (params) => {
       for (const p of region.fn?.params ?? []) items.push({ label: p, kind: CompletionItemKind.Variable, detail: '(krasl parameter)', sortText: '~' + p, documentation: md('') });
       return items;
     }
-    const bindings = bindingCompletions(a, off);
-    if (bindings) return bindings;
-    if (params.context?.triggerCharacter === '{' || params.context?.triggerCharacter === ',' || inString(a, off)) return [];
-
     const w = wordAt(a, off);
     const wordStart = w && w.start < off ? w.start : off;
     const inf = inferFor(a);
@@ -610,6 +612,9 @@ connection.onCompletion(async (params) => {
       }
       return entries;
     }
+    const bindings = bindingCompletions(a, off);
+    if (bindings) return bindings;
+    if (params.context?.triggerCharacter === '{' || params.context?.triggerCharacter === ',' || inString(a, off)) return [];
     if (inTypePosition(a, wordStart)) {
       const parts = qualifierBefore(a, wordStart);
       if (!parts.length) return typeCompletions(a, off, wordStart);
@@ -717,6 +722,112 @@ function bindingCompletions(a: Analysis, off: number): CompletionItem[] | null {
   return null;
 }
 
+/** Props of the opening tag under the cursor: a component's first parameter, or the DOM element. */
+function jsxAttributeCompletions(a: Analysis, region: { start: number; end: number }, off: number): CompletionItem[] | null {
+  const tag = jsxOpeningTag(a.src.slice(region.start, region.end), off - region.start);
+  if (!tag) return null;
+  if (tag.inValue) return [];
+  const items: CompletionItem[] = [];
+  const seen = new Set<string>();
+  const add = (item: CompletionItem) => {
+    const label = item.label;
+    if (seen.has(label) || tag.used.has(label)) return;
+    seen.add(label);
+    items.push(item);
+  };
+  const members = tag.intrinsic ? intrinsicAttributeMembers(tag.name) : componentAttributeMembers(a, tag.name, off);
+  if (!tag.intrinsic && !members.length) return null;
+  for (const member of members) add(memberItem(member, '0'));
+  for (const name of tag.intrinsic ? ['children', 'key', 'ref', 'dangerouslySetInnerHTML'] : ['key', 'ref']) {
+    add({ label: name, kind: CompletionItemKind.Property, detail: name, sortText: '1' + name });
+  }
+  return tag.intrinsic || items.length ? items : null;
+}
+
+const REACT_EVENT: Record<string, string> = {
+  onclick: 'onClick', ondblclick: 'onDoubleClick', onchange: 'onChange', oninput: 'onInput', onsubmit: 'onSubmit',
+  onfocus: 'onFocus', onblur: 'onBlur', onkeydown: 'onKeyDown', onkeyup: 'onKeyUp', onkeypress: 'onKeyPress',
+  onmousedown: 'onMouseDown', onmouseup: 'onMouseUp', onmouseenter: 'onMouseEnter', onmouseleave: 'onMouseLeave',
+  onmousemove: 'onMouseMove', onmouseover: 'onMouseOver', onmouseout: 'onMouseOut', oncontextmenu: 'onContextMenu',
+  onscroll: 'onScroll', onwheel: 'onWheel', onpointerdown: 'onPointerDown', onpointerup: 'onPointerUp',
+  onpointermove: 'onPointerMove', ondrag: 'onDrag', ondragstart: 'onDragStart', ondragend: 'onDragEnd',
+  ondragover: 'onDragOver', ondrop: 'onDrop', oncopy: 'onCopy', oncut: 'onCut', onpaste: 'onPaste',
+  onanimationstart: 'onAnimationStart', onanimationend: 'onAnimationEnd', ontransitionend: 'onTransitionEnd',
+};
+
+const REACT_PROPERTY = new Set(['className', 'tabIndex', 'contentEditable', 'htmlFor', 'readOnly', 'autoFocus', 'srcSet', 'crossOrigin', 'useMap', 'dateTime', 'formAction', 'formMethod', 'formTarget', 'formNoValidate', 'formEncType', 'acceptCharset', 'defaultValue', 'defaultChecked', 'colSpan', 'rowSpan', 'allowFullScreen', 'inputMode', 'enterKeyHint', 'accessKey']);
+
+/** Attributes that live on element interfaces the JS catalog does not include. */
+const ELEMENT_ATTRIBUTES: Record<string, string[]> = {
+  a: ['href', 'target', 'rel', 'download'],
+  button: ['disabled', 'name', 'type', 'value'],
+  form: ['action', 'method'],
+  img: ['alt', 'src', 'srcSet'],
+  label: ['htmlFor'],
+  option: ['selected', 'value'],
+  select: ['disabled', 'multiple', 'name', 'value'],
+  textarea: ['cols', 'disabled', 'name', 'placeholder', 'readOnly', 'rows', 'value'],
+};
+
+function intrinsicAttributeMembers(tag: string): MemberInfo[] {
+  const html = jsType('HTMLElementTagNameMap')?.m?.[tag]?.t;
+  const svg = jsType('SVGElementTagNameMap')?.m?.[tag]?.t;
+  const named = (html ?? svg)?.match(/[A-Za-z_$][\w$]*/)?.[0];
+  const name = named && jsType(named) ? named : html ? 'HTMLElement' : svg ? 'SVGElement' : '';
+  if (!name) return [];
+  const out: MemberInfo[] = [];
+  const seen = new Set<string>();
+  for (const member of jsTypeMembers({ k: 'js', name })) {
+    const react = REACT_EVENT[member.name];
+    const attribute = react ?? (member.kind !== 'method' && (member.name === 'className' || !member.readonly) && (!/[A-Z]/.test(member.name) || REACT_PROPERTY.has(member.name)) ? member.name : null);
+    if (!attribute || !/^[A-Za-z_][\w:-]*$/.test(attribute) || seen.has(attribute)) continue;
+    seen.add(attribute);
+    out.push(attribute === member.name ? member : { ...member, name: attribute, detail: attribute });
+  }
+  for (const extra of ELEMENT_ATTRIBUTES[tag] ?? []) {
+    if (seen.has(extra)) continue;
+    seen.add(extra);
+    out.push({ name: extra, kind: 'property', detail: extra, type: () => ({ k: 'any' }) });
+  }
+  return out;
+}
+
+function componentAttributeMembers(a: Analysis, name: string, off: number): MemberInfo[] {
+  const inf = inferFor(a);
+  const type = deref(inf.valueTypeAt(name, off));
+  const fn = type.k === 'fn' ? type : type.k === 'union' ? type.of.map(deref).find((part) => part.k === 'fn') : undefined;
+  const param = fn?.k === 'fn' ? fn.params?.[0] : undefined;
+  if (!param || param.rest) return [];
+  const typed = param.type ? attributeMembers(inf, param.type) : [];
+  if (typed.length) return typed;
+  return patternKeys(param.pattern).map((prop) => ({ name: prop, kind: 'property' as const, detail: prop, type: () => ({ k: 'any' as const }) }));
+}
+
+function attributeMembers(inf: ReturnType<typeof inferFor>, type: Type): MemberInfo[] {
+  const value = deref(type);
+  if (value.k === 'inter' || value.k === 'union') return value.of.flatMap((part) => attributeMembers(inf, part));
+  if (value.k === 'dict') return inf.members(value).filter((member) => member.kind !== 'method');
+  if (value.k === 'js') return jsTypeMembers(value).filter((member) => member.kind === 'property' || member.name.startsWith('on'));
+  return [];
+}
+
+function patternKeys(pattern: string | undefined): string[] {
+  if (!pattern) return [];
+  const keys: string[] = [];
+  let depth = 0;
+  const token = /[{},:]|"[^"]*"|'[^']*'|[A-Za-z_$][\w$]*|\.\.\./g;
+  for (let match = token.exec(pattern); match; match = token.exec(pattern)) {
+    const text = match[0];
+    if (text === '{') depth++;
+    else if (text === '}') depth--;
+    else if (depth === 1 && /^[A-Za-z_$]/.test(text) && !/\.\.\.\s*$/.test(pattern.slice(0, match.index))) {
+      const after = pattern.slice(token.lastIndex).match(/^\s*(.)/)?.[1];
+      if (after === ',' || after === '}' || after === ':') keys.push(text);
+    }
+  }
+  return keys;
+}
+
 function pureType(target: TypeDeclaration): boolean {
   const kind = 'entry' in target ? foreignDeclarationKind(target.entry) : target.sym?.kind;
   return kind === 'type' || kind === 'interface';
@@ -726,8 +837,12 @@ function typeItem(name: string, target: TypeDeclaration): CompletionItem {
   if ('entry' in target) {
     const kind = foreignDeclarationKind(target.entry);
     const doc = target.entry.documentation?.();
+    const value = kind === 'value' ? target.entry.value() : null;
+    const shown = value && value.k !== 'any' && value.k !== 'unknown' ? show(value) : '';
     const language = LANG_NAMES[target.entry.language ?? 'ts'] ?? target.entry.language;
-    return { label: name, kind: COMPLETION_KIND[kind === 'value' ? 'variable' : kind], detail: `${language} ${KIND_LABEL[kind === 'value' ? 'variable' : kind]}`, documentation: doc ? md(doc) : undefined, sortText: '0' + name };
+    const labelKind = kind === 'value' ? 'variable' : kind;
+    const detail = shown ? `${name}: ${shown.length > 160 ? shown.slice(0, 160) + '…' : shown}` : `${language} ${KIND_LABEL[labelKind]}`;
+    return { label: name, kind: COMPLETION_KIND[labelKind], detail, documentation: doc && doc !== detail ? md(doc) : undefined, sortText: '0' + name };
   }
   return target.sym ? { ...symbolItem(target.analysis, target.sym, '0'), label: name, sortText: '0' + name }
     : { label: name, kind: CompletionItemKind.Module, sortText: '0' + name };

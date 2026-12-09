@@ -5,6 +5,7 @@ import type { LanguagePlugin, LanguageValue } from '@krasl/krasl/language';
 const json: LanguagePlugin = {
   id: 'json',
   apiVersion: 1,
+  syntax: { scan: 'json', extensions: ['.json'] },
   transform({ source }) {
     try {
       return { kind: 'value', value: JSON.parse(source) as LanguageValue };

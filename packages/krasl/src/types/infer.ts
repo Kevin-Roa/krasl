@@ -16,6 +16,7 @@ import { resolve, resolveType, enclosingClassAt, classMembers, scopeAt, exported
 import { BUILTINS } from './builtins.js';
 import { foreignCall } from './foreign-call.js';
 import { jsxElement, jsxValue } from './jsx-values.js';
+import { isPluginLang, pluginFileType, pluginModuleExport, pluginSourceType } from './plugin-types.js';
 import { jsGlobal, jsMembers, jsType, splitSig, splitTop } from './jsglobals.js';
 import {
   ANY, UNKNOWN, NEVER, INT, FLOAT, NUM, STR, BOOL, NIL, BIGINT, RANGE,
@@ -23,7 +24,7 @@ import {
 } from './model.js';
 import { assignable, inferArgs, solveArgs, narrowTo, narrowExclude, narrowIs } from './relate.js';
 import { resolveTypeNode, parseTypeText, parseTypeParamsText, parseTypeDecl, makeEnv, checkTypeArgs } from './typeexpr.js';
-import type { Type, ParamInfo, FunctionType, MemberInfo, Analysis, Sym, Range, Call, PathSeg, InferHost, TypeDeclaration, JsMember } from './index.js';
+import type { Type, ParamInfo, FunctionType, MemberInfo, Analysis, Sym, Range, Call, PathSeg, InferHost, TypeDeclaration, TypedExport, JsMember } from './index.js';
 
 type Facts = Map<string, (t: Type) => Type>;
 type TParam = Extract<Type, { k: 'tparam' }>;
@@ -481,9 +482,19 @@ interfaces, type parameters, imports of those). Null when the name is not a type
         const entry =  (target as { entry: import('./index.js').TypedExport }).entry.child(path[i++]);
         target = entry ? { entry } : null;
       } else if (target.sym?.use) {
-        const s = target.sym;
+        const s: Sym = target.sym;
         if (seen.has(s)) return null;
         seen.add(s);
+        const use: Sym['use'] = s.use;
+        if (use && isPluginLang(target.analysis.languageRegistry, use.lang)) {
+          const whole = pluginFileType(target.analysis.languageRegistry, use.lang, host.fileOf?.(target.analysis) ?? null, use.spec, null, host.readFile?.bind(host));
+          const entry: TypedExport | null = whole ? pluginModuleExport(use.spec, whole) : null;
+          if (entry) {
+            const selected: TypedExport | null = use.name === null ? entry : entry.child(use.name);
+            target = selected ? { entry: selected } : null;
+            continue;
+          }
+        }
         const imported = host.followImport(target.analysis, s);
         if (imported) target = imported;
         else {
@@ -586,7 +597,7 @@ interfaces, type parameters, imports of those). Null when the name is not a type
     let t;
     if (head === 'self') { const cls = enclosingClassAt(this.a, at); t = cls ? this.selfType(cls) : UNKNOWN; }
     else {
-      const sym = resolveType(this.a, head, at);
+      const sym = resolveType(this.a, head, at) ?? resolve(this.a, head, at);
       t = sym ? this.typeOfSym(sym) : (builtinValue(head) ?? jsGlobalType(head) ?? UNKNOWN);
     }
     for (const seg of rest) { const m = this.member(t, seg); t = m ? m.type() : UNKNOWN; }
@@ -633,6 +644,12 @@ interfaces, type parameters, imports of those). Null when the name is not a type
       case 'import': {
         const u =  (sym.use as NonNullable<Sym['use']>);
         if (u.typeOnly) return UNKNOWN;
+        if (isPluginLang(a.languageRegistry, u.lang)) {
+          const imported = pluginFileType(a.languageRegistry, u.lang, host.fileOf?.(a) ?? null, u.spec, u.name, host.readFile?.bind(host));
+          if (imported) return imported;
+          const plugin = a.languageRegistry?.get(u.lang);
+          return u.name === null && plugin?.resultType === 'string' ? STR : ANY;
+        }
         const target = host.followImport(a, sym);
         if (target) {
           if (target.sym) return inferFor(target.analysis).typeOfSym(target.sym);
@@ -796,7 +813,8 @@ interfaces, type parameters, imports of those). Null when the name is not a type
       else if (sym.bodyRange?.kind === 'block') t = widen(this.blockValue(sym.bodyRange));
       else if (sym.bodyRange?.kind === 'foreign') {
         const body = this.parseExpr(sym.bodyRange);
-        if (body?.type === 'ForeignExpr') {
+        if (body?.type === 'LanguageEmbed') t = this.pluginEmbedType(body, sym.bodyRange.start);
+        else if (body?.type === 'ForeignExpr') {
           t = this.jsxType(body, sym.bodyRange.start, 'body')
             ?? (body.lang === 'js' || body.lang === 'ts' ? ANY : { k: 'foreign', lang: body.lang });
         }
@@ -969,7 +987,7 @@ annotated parameters (type parameters inferred from the other arguments). */
       }
       case 'BigInt': return BIGINT;
       case 'Str': return lit(n.value);
-      case 'LanguageEmbed': return n.resultType === 'string' ? STR : ANY;
+      case 'LanguageEmbed': return this.pluginEmbedType(n, base);
       case 'Template': return STR;
       case 'Bool': return lit(!!n.value);
       case 'Nil': return NIL;
@@ -1214,6 +1232,15 @@ readonly properties. */
       return m ? this.applyCallable(m.type(), args, new Map(), r, base, String(r.callee.prop), left) : UNKNOWN;
     }
     return UNKNOWN;
+  }
+
+  pluginEmbedType(node: { tag: string; source: string; pos?: number; resultType?: 'string' }, base: number): Type {
+    // One character inside the embed, so a function-body scope that starts on the tag is included.
+    const at = base + (node.pos ?? 0) + Math.max(node.tag.length, 1);
+    return pluginSourceType(this.a.languageRegistry, node.tag, node.source, (name) => {
+      if (!resolve(this.a, name, at) && !builtinValue(name)) return null;
+      return this.identType(name, at);
+    }, host.fileOf?.(this.a) ?? '<krasl>');
   }
 
   /** A name used as a value at `abs`, narrowed by the conditions that guard it. */

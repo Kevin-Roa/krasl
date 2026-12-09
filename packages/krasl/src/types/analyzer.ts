@@ -11,7 +11,9 @@ type PatternBinding = { t: TokenOf<'id' | 'kw'>; path: PathSeg[] };
 // are split exactly as the compiler splits them), with error recovery, and a single forgiving
 // pass over the tokens recognises declarations and builds a scope tree.
 import { Lexer } from '../compiler/lexer.js';
+import type { LexerPlugins } from '../compiler/lexer.js';
 import { LANG_ALIASES, definedNames, freeIdentifiers, scanForeign } from '../compiler/foreign.js';
+import { lexerPlugins, pluginHoles, pluginSyntax } from '../compiler/plugin-syntax.js';
 import type { Analysis, Sym, SymKind, Scope, Range, Token, Param, PathSeg, Guard } from './index.js';
 
 type TypeParamList = { syms: Sym[], close: number, range: Range };
@@ -31,11 +33,11 @@ function isName(t: Token | undefined): t is TokenOf<'id' | 'kw'> {
 }
 
 /** Tokenise with the compiler's lexer, skipping a character whenever it throws. */
-export function tokenize(src: string, base = 0): Token[] {
+export function tokenize(src: string, base = 0, plugins?: LexerPlugins): Token[] {
   const out: Token[] = [];
   let lx;
   try {
-    lx = new Lexer(src, '<krasl>');
+    lx = new Lexer(src, '<krasl>', plugins);
     lx.allowUnterminatedEmbeds = true;
   } catch {
     return [{ t: 'eof', v: null, s: base + src.length, e: base + src.length, line: 0, col: 0 }];
@@ -88,7 +90,7 @@ export function defaultAlias(lang: string, spec: string) {
   if (lang === 'py' && !/[/\\]|\.py$/.test(spec)) return spec.split('.')[0];
   let base = spec.replace(/^node:/, '').replace(/^@[^/]+\//, '');
   base = base.split(/[/\\]/).pop() ?? base;
-  base = base.replace(/\.(krasl|kr|js|mjs|cjs|ts|mts|py|R|r|lua)$/, '');
+  base = base.replace(/\.(krasl|kr|js|mjs|cjs|ts|mts|jsx|tsx|py|pyi|R|r|lua|json|ya?ml|toml|s?css|html|svg|mdx?|markdown)$/i, '');
   base = base.replace(/[-.](\w)/g, (_, c) => c.toUpperCase()).replace(/[^\w$]/g, '_');
   if (/^\d/.test(base)) base = '_' + base;
   return base;
@@ -97,6 +99,7 @@ export function defaultAlias(lang: string, spec: string) {
 class Builder {
   src: string;
   isSub: boolean;
+  registry: import('../language.js').LanguageRegistry | undefined;
 
   tokens: Token[];
   root: Scope;
@@ -135,10 +138,11 @@ class Builder {
   /** type parameter lists, wrapped in their own scopes after the walk */
   tparamScopes: Array<{ start: number, owner: Sym | null, syms: Sym[] }> = [];
 
-  constructor(src: string, isSub = false) {
+  constructor(src: string, isSub = false, registry?: import('../language.js').LanguageRegistry) {
     this.src = src;
     this.isSub = isSub;
-    this.tokens = tokenize(src);
+    this.registry = registry;
+    this.tokens = tokenize(src, 0, lexerPlugins(registry));
     this.root = { kind: 'module', start: 0, end: src.length, parent: null, symbols: [], children: [] };
     this.scope = this.root;
   }
@@ -1192,9 +1196,11 @@ class Builder {
     let j = this.i + 1;
     let lang = 'krasl';
     const l = toks[j];
-    const alias = l?.t === 'id' ? LANG_ALIASES[l.v] : undefined;
-    if (alias && toks[j + 1] && !toks[j + 1].nl && (toks[j + 1].t === 'str' || isName(toks[j + 1]))) {
-      lang = alias;
+    const written = l?.t === 'id' ? l.v : undefined;
+    const alias = written ? LANG_ALIASES[written] : undefined;
+    const pluginTag = written && !alias && this.registry?.get(written) ? written : undefined;
+    if ((alias || pluginTag) && toks[j + 1] && !toks[j + 1].nl && (toks[j + 1].t === 'str' || isName(toks[j + 1]))) {
+      lang = alias || pluginTag || lang;
       j++;
     }
     const specTok = toks[j];
@@ -1299,15 +1305,16 @@ class Builder {
 
   // ---------------------------------------------------------------- foreign code & strings
   foreign(t: TokenOf<'foreign'>, statement: boolean, fn?: Region['fn']) {
-    const tag = /^[A-Za-z]+/.exec(this.src.slice(t.s, t.s + 12))?.[0] ?? String(t.v.lang);
-    const mode = t.v.mode ;
+    const tag = t.v.plugin ? t.v.lang : (/^[A-Za-z]+/.exec(this.src.slice(t.s, t.s + 12))?.[0] ?? String(t.v.lang));
+    const writtenMode = t.v.mode ;
     let start, end;
-    if (mode === 'block') { start = this.src.indexOf('{', t.s + tag.length) + 1; end = t.e - 1; }
-    else if (mode === 'line') { start = t.s + tag.length + 1; end = t.e; }
+    if (writtenMode === 'block') { start = this.src.indexOf('{', t.s + tag.length) + 1; end = t.e - 1; }
+    else if (writtenMode === 'line') { start = t.s + tag.length + 1; end = t.e; }
     else { start = t.s + tag.length + 1; end = Math.max(start, t.e - 1); }
+    const mode = t.v.plugin ? 'plugin' as const : writtenMode;
     const region: Region = { lang: t.v.lang, tag, jsx: !!t.v.jsx, mode, start, end, tokStart: t.s, tokEnd: t.e, fn };
     this.regions.push(region);
-    if (!statement || mode === 'inline' || fn) return;
+    if (t.v.plugin || !statement || writtenMode === 'inline' || fn) return;
     // names defined at the top level of a statement-level block flow back into Krasl
     let names = new Set<string>();
     try { names = new Set(definedNames(t.v.lang, t.v.code)); } catch { /* malformed native code */ }
@@ -1347,7 +1354,7 @@ class Builder {
       if (!part || typeof part !== 'object' || typeof part.expr !== 'string') continue;
       this.interps.push([part.pos, part.pos + part.expr.length]);
       // foreign code inside an interpolation: "{js`new Date().getFullYear()`}"
-      const sub = new Builder(stripFormatSpec(part.expr), true);
+      const sub = new Builder(stripFormatSpec(part.expr), true, this.registry);
       sub.run();
       sub.collect();
       const p = part.pos;
@@ -1460,7 +1467,14 @@ class Builder {
     // Krasl names read by embedded foreign code
     if (!this.isSub) {
       for (const r of this.regions) {
-        if (r.mode === 'plugin') continue;
+        if (r.mode === 'plugin') {
+          const plugin = this.registry?.get(r.tag);
+          if (!plugin) continue;
+          let holes;
+          try { holes = pluginHoles(pluginSyntax(plugin).scan, this.src.slice(r.start, r.end)); } catch { continue; }
+          for (const hole of holes) this.refs.push({ name: hole.name, start: r.start + hole.start, end: r.start + hole.end, sym: null, write: false, foreign: true });
+          continue;
+        }
         const code = this.src.slice(r.start, r.end);
         let free;
         let ftoks;
@@ -1691,7 +1705,7 @@ export function namespaceSymbols(sym: Sym): Map<string, Sym> {
 
 export function analyze(text: string, { languageRegistry }: { languageRegistry?: import('../language.js').LanguageRegistry } = {}): Analysis {
   const src = text.replace(/\r\n/g, '\n');
-  const b = new Builder(src);
+  const b = new Builder(src, false, languageRegistry);
   b.run();
   try { b.collect(); } catch { /* references are a bonus; never fail the analysis */ }
   const lineStarts = [0];

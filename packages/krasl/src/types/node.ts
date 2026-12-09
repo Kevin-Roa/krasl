@@ -64,6 +64,8 @@ export function createNodeHost(options: {languageRegistry?: import('../language.
       const factory = deref(runtime?.child('createElement')?.value() ?? ANY);
       return factory.k === 'fn' ? (factory.overloads?.at(-1) ?? factory).ret() : ANY;
     },
+    fileOf(a) { return fileOf.get(a) ?? null; },
+    readFile(file) { try { return readFileSync(file, 'utf8'); } catch { return null; } },
     followImport(a, sym) {
       if (!sym.use) return null;
       const from = fileOf.get(a);

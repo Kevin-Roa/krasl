@@ -8,6 +8,7 @@ const plugin: LanguagePlugin = {
   aliases: ['markdown'],
   apiVersion: 1,
   resultType: 'string',
+  syntax: { scan: 'md', extensions: ['.md', '.markdown'] },
   transform({ source }) {
     return { kind: 'value', value: markdown.render(source) };
   },

@@ -13,7 +13,7 @@ import json from '@krasl/lang-json'
 export default { languagePlugins: [json] }
 ```
 
-Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`. See [Language plugins](language-plugins.md) for supported formats, browser setup, lazy loading, and the compiler API.
+Use `--config ./krasl.config.js` with `krasl check` and `krasl compile` to explicitly run the JS config. Bundler options replace the config file's plugin list when they specify `languagePlugins`. The [Plugins](language-plugins.md) section lists every format, then documents browser setup, lazy loading, and the compiler API.
 
 ## Where the config lives
 

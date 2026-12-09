@@ -37,6 +37,8 @@ export interface CompileOptions {
   host?: 'node' | 'browser';
   /** Provide source text for an embedded foreign file. */
   embedFiles?: (spec: string, lang: string) => string | undefined;
+  /** Read a plugin language file during compilation. The Node compiler supplies this. */
+  readFile?: (path: string) => string;
   [key: string]: unknown;
 }
 

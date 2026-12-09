@@ -1,10 +1,30 @@
 # Language plugins
 
-Language plugins turn embedded formats into values while Krasl compiles the containing file. Use them to read structured data, compile styles, validate markup, or turn a document into HTML or a component.
+Language plugins compile embedded formats while Krasl compiles the file that contains them. A plugin can turn JSON, YAML, or TOML into data, check or compile a stylesheet, validate markup, render Markdown, or compile MDX and JSX into components.
 
-## Install and run
+Each format has its own page. This page is the shared contract: how to register a plugin, which syntactic forms every plugin accepts, and how an embed reads Krasl bindings.
 
-Install the format's package in your project. For example, to embed JSON, run `npm install @krasl/krasl @krasl/lang-json` and create `krasl.config.mjs` alongside `package.json`.
+## Formats
+
+| Page | Package | Tags | Result | Compiler |
+| --- | --- | --- | --- | --- |
+| [JSON](plugin-json.md) | `@krasl/lang-json` | `json` | Data | Browser and Node |
+| [YAML](plugin-yaml.md) | `@krasl/lang-yaml` | `yaml`, `yml` | Data | Browser and Node |
+| [TOML](plugin-toml.md) | `@krasl/lang-toml` | `toml` | Data | Browser and Node |
+| [CSS](plugin-css.md) | `@krasl/lang-css` | `css` | Stylesheet text | Browser and Node |
+| [SCSS](plugin-scss.md) | `@krasl/lang-scss` | `scss` | CSS text | Node 20.19+ |
+| [HTML](plugin-html.md) | `@krasl/lang-html` | `html` | Fragment text | Browser and Node |
+| [SVG](plugin-svg.md) | `@krasl/lang-svg` | `svg` | SVG text | Browser and Node |
+| [Markdown](plugin-markdown.md) | `@krasl/lang-md` | `md`, `markdown` | HTML text | Browser and Node |
+| [MDX](plugin-mdx.md) | `@krasl/lang-mdx` | `mdx` | Component | Node |
+| [JSX](plugin-jsx.md) | `@krasl/lang-jsx` | `jsx` | React element | Included by default |
+| [TSX](plugin-tsx.md) | `@krasl/lang-tsx` | `tsx` | React element | Included by default |
+
+SCSS and MDX can target the browser when a Node bundler compiles them. JSX and TSX ship with the standard compiler, so a project config does not register those two packages. The [playground](#/playground?example=JSON%2C%20YAML%2C%20and%20TOML) already includes the browser-compatible formats.
+
+## Install and register
+
+Install the format's package next to `@krasl/krasl`. This config registers JSON:
 
 ```js
 import json from '@krasl/lang-json'
@@ -12,14 +32,7 @@ import json from '@krasl/lang-json'
 export default { languagePlugins: [json] }
 ```
 
-Save this as `settings.krasl`.
-
-```krasl
-let settings = json'''
-{ "title": "Krasl handbook", "draft": true }
-'''
-print(settings.title)
-```
+Save the config as `krasl.config.mjs` beside `package.json`. Register several plugins by importing each descriptor and putting them in the same `languagePlugins` array.
 
 ```sh
 npx krasl run settings.krasl
@@ -27,95 +40,49 @@ npx krasl --config ./krasl.config.mjs check settings.krasl
 npx krasl --config ./krasl.config.mjs compile settings.krasl -o settings.mjs
 ```
 
-`run` discovers the project config. For `check` and `compile`, pass `--config` to opt into executing the JS config. Register multiple plugins by importing their descriptors and including them in the same `languagePlugins` array. The [playground](#/playground?example=JSON%2C%20YAML%2C%20and%20TOML) already has the browser-compatible formats configured.
+`run` discovers the project config. `check` and `compile` execute a JS config when you pass `--config`. A bundler option named `languagePlugins` replaces the list from the config file.
 
-## Supported formats
+## Forms
 
-| Package | Tag | Result | In-browser compiler |
-| --- | --- | --- | --- |
-| `@krasl/lang-json` | `json` | Strict JSON as data, using JavaScript number precision | Yes |
-| `@krasl/lang-yaml` | `yaml`, `yml` | One YAML document as data. Mapping keys must be unique strings. Aliases are disabled. | Yes |
-| `@krasl/lang-toml` | `toml` | TOML as data. Large integers become `bigint` and dates and times become ISO-style strings. | Yes |
-| `@krasl/lang-css` | `css` | Stylesheet text checked for CSS parse errors | Yes |
-| `@krasl/lang-scss` | `scss` | CSS compiled by Dart Sass | Node host |
-| `@krasl/lang-html` | `html` | HTML fragment text checked with HTML parser recovery rules | Yes |
-| `@krasl/lang-svg` | `svg` | XML-validated SVG text. The root must be an SVG element and DOCTYPE is rejected. | Yes |
-| `@krasl/lang-md` | `md`, `markdown` | CommonMark rendered as HTML with raw HTML escaped | Yes |
-| `@krasl/lang-mdx` | `mdx` | A component compiled from trusted MDX | Node host |
-
-SCSS and MDX can target the browser when they compile through a Node-hosted bundler. SCSS requires Node 20.19 or newer. The standard compiler includes [JSX and TSX](react.md) through `@krasl/lang-jsx` and `@krasl/lang-tsx`. Their line, brace-block, and inline forms work without registering either package in project config.
-
-## Write an embed
-
-Place the tag immediately before the opening triple quotes and start the body on the next line. Put the matching closing quotes on their own line. Either `'''` or `"""` works. The compiler preserves indentation and passes the body to the plugin without Krasl interpolation. Indentation can change the meaning of YAML and Markdown, so use the same indentation you would in a standalone file.
-
-A tag after the opening quotes, such as `'''json`, creates a [language-tagged string](language.md#language-tagged-strings) for highlighting.
-
-### Read YAML or TOML
+A registered tag accepts the same shapes as Python, JavaScript, R, and Lua.
 
 ```krasl
-let roles = yaml'''
-editor:
-  can_publish: true
+let block = json { { "ok": true } }
+let line = json> {"ok": true}
+let inline = json`{"ok": true}`
+let embed = json'''
+{ "ok": true }
 '''
-let site = toml'''
-[site]
-title = "Krasl handbook"
-'''
-print(site.site.title, roles.editor.can_publish)
+fn greet(name) json {
+  { "hello": name }
+}
+
+use json "./settings.json" as settings
+use json "./settings.json" { title, draft }
 ```
 
-### Work with styles and markup
+The triple-quoted form puts the tag immediately before `'''` or `"""`, starts the body on the next line, and puts the closing quotes on their own line. The body keeps its indentation. A tag after the opening quotes, such as `'''json`, is a [language-tagged string](language.md#language-tagged-strings) for highlighting and is not compiled by a plugin.
 
-```krasl
-let styles = css'''
-.badge { color: rebeccapurple; }
-'''
-let badge = html'''
-<span class="badge">Draft</span>
-'''
-let icon = svg'''
-<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
-'''
-let intro = md'''
-## Welcome
+`use <tag> "./file"` reads a path relative to the Krasl file at compile time. Write the extension, or omit it and Krasl appends the extension for that tag (`.json` for `json`, `.yml` for `yml`, `.markdown` for `markdown`). An alias receives the whole value. Names in braces are the definitions that file exports. For JSON, YAML, and TOML those are the object's keys, and a missing key is a compile error. Stylesheets, HTML, SVG, and Markdown are one string, so import them with `as`. MDX's value is the document's component, so import that with `as` as well. The browser compiler reads a plugin file when the host passes `readFile`.
 
-Write a **docs page** in Markdown.
-'''
-print(styles, badge, icon, intro)
-```
+A function body written in the plugin's language returns that embed's value. Parameters and other bindings in scope are available inside the body.
 
-These plugins return text. Supply that text to your styling or rendering code. Sanitize untrusted HTML and SVG before inserting them into a document.
+## Scope
 
-### Compile SCSS and MDX
+An embed can read Krasl bindings that are already in scope, including parameters, earlier bindings, and later module-level bindings used from a function. The binding a `let` is initializing is not visible inside that initializer. A file import is its own module and does not close over the caller.
 
-Relative Sass imports resolve from the containing `.krasl` file. Bundlers watch Sass dependencies for changes.
+Each language decides which tokens are references:
 
-```krasl
-# playground: no (SCSS requires a Node compiler host)
-let styles = scss'''
-$accent: rebeccapurple;
-.badge { color: $accent; }
-'''
-print(styles)
-```
+| Language | A Krasl binding is written as |
+| --- | --- |
+| JSON, YAML, TOML | A bare name in a value position. Keys, strings, and comments stay literal. |
+| CSS, SCSS | A value name, such as the color in `color: accent`. Property names and `--custom` properties stay CSS. `$names` in SCSS stay Sass variables. |
+| HTML, SVG, Markdown | `{name}` in text. Markdown also skips fenced and inline code. |
+| MDX, JSX, TSX | A JavaScript expression. `{name}` and `{user.name}` read the Krasl value. `user.name` passes `user` and then reads the property. |
 
-The MDX embed returns the document's default component. Its named exports stay local to the document and its static imports resolve from the containing module. This example uses the default React provider and requires `react` and `react-dom`.
+Names that are not in scope stay part of the embedded language, so a JSON document of string literals compiles as data.
 
-```krasl
-# playground: no (MDX requires a Node compiler host)
-use js "react-dom/server" {renderToStaticMarkup}
-let Page = mdx'''
-# Welcome
-
-There are {1 + 2} places left.
-'''
-print(renderToStaticMarkup(jsx> <Page />))
-```
-
-## Configure a bundler or browser
-
-Bundlers can read the same project config or accept plugin descriptors directly. A plugin list passed to the bundler replaces the list from the config file.
+## Bundlers and the browser
 
 ```js
 // vite.config.mjs
@@ -125,7 +92,7 @@ import scss from '@krasl/lang-scss'
 export default { plugins: [krasl({ languagePlugins: [scss] })] }
 ```
 
-When compiling source directly in a browser, register the descriptors before running the source.
+When the page compiles source itself, register the descriptors before running it.
 
 ```js
 import { configure, run } from '@krasl/krasl/browser'
@@ -135,9 +102,9 @@ configure({ languagePlugins: [json] })
 await run("let value = json'''\n{ \"count\": 3 }\n'''\nprint(value.count)")
 ```
 
-## Use the compiler API
+## Compiler API
 
-Pass a registry to `compile` or `compileAsync`. Use `compileAsync` to resolve lazy descriptors on first use. The synchronous Node module hook needs transforms that are already available, including for transitive `.krasl` imports. On Node versions with an off-thread hook, declare plugins in a JS config file so the worker can reload them.
+Pass a registry to `compile` or `compileAsync`. `compileAsync` loads lazy descriptors on first use. The synchronous Node module hook needs transforms that are already available, including for transitive `.krasl` imports. On Node versions with an off-thread hook, declare plugins in a JS config file so the worker can reload them.
 
 ```js
 import { compileAsync } from '@krasl/krasl/compiler'
@@ -155,9 +122,11 @@ const source = "export let value = json'''\n{ \"count\": 3 }\n'''"
 const { code } = await compileAsync(source, { languageRegistry })
 ```
 
+Plugin errors point at the original Krasl source. A transform that reads other files lists them on the compile result so bundlers can watch those files.
+
 ## Write a plugin
 
-A descriptor declares a lowercase `id`, the supported `apiVersion`, and a synchronous `transform` or a `load` function that provides one. Optional `aliases` let users write alternate tags.
+A descriptor has a lowercase `id`, `apiVersion: 1`, and either a synchronous `transform` or a `load` function that provides one. Optional `aliases` add more tags. Optional `syntax` selects how Krasl finds the end of a block and which tokens can read the surrounding scope. The default profile uses JavaScript identifier rules and a `.<id>` file extension.
 
 ```js
 // krasl.config.mjs
@@ -165,6 +134,7 @@ export default {
   languagePlugins: [{
     id: 'words',
     apiVersion: 1,
+    syntax: { scan: 'js', extensions: ['.words'] },
     transform({ source }) {
       return { kind: 'value', value: source.trim().split(/\s+/).filter(Boolean) }
     },
@@ -172,6 +142,8 @@ export default {
 }
 ```
 
-Use `words'''` with that config to get a list of words. A transform can also return generated JavaScript with namespace imports, report files for bundler watch mode, or return `{ kind: 'error', message, offset }` to point at a character in the embedded source. The transform receives the source, file, starting line and column, compiler host, target, and JSX import source. JavaScript config files and plugin transforms execute with the compiler's permissions.
+`words { greeting there }` returns a list of words. A word that names a Krasl binding becomes that value. A transform can also return generated JavaScript with namespace imports, report files for bundler watch mode, or return `{ kind: 'error', message, offset }` to point at a character in the embedded source. The transform receives the source, file, starting line and column, compiler host, target, and JSX import source. JavaScript config files and plugin transforms run with the compiler's permissions.
 
-To choose the language mode for VS Code completions and hovers inside an embed, add optional `editor` metadata to the descriptor. See [Language plugin embeds in VS Code](editor.md#language-plugin-embeds).
+`syntax.scan` is one of `js`, `json`, `yaml`, `toml`, `css`, `scss`, `markup`, `md`, or `mdx`. `syntax.extensions` lists the file extensions used when a `use` path omits one. The first extension is the default. A tag that matches another extension, such as `yml` with `['.yaml', '.yml']`, uses that extension.
+
+To choose the language mode for VS Code completions and hovers inside an embed, add `editor: { languageId, extension }` to the descriptor. See [Language plugin embeds in VS Code](editor.md#language-plugin-embeds).

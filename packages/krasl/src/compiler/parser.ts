@@ -16,6 +16,7 @@ interface ParserOptions {
 import type { LexerState } from './lexer.js';
 import { Lexer, KraslSyntaxError } from './lexer.js';
 import { LANG_ALIASES } from './foreign.js';
+import { lexerPlugins } from './plugin-syntax.js';
 
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '**=', '//=', '??=']);
 // operators that may begin a continuation line (they can never start a statement)
@@ -55,7 +56,7 @@ export class Parser {
 
   constructor(src: string, file?: string, opts: ParserOptions = {}) {
     this.file = file;
-    this.lx = new Lexer(src, file);
+    this.lx = new Lexer(src, file, lexerPlugins(opts.languageRegistry));
     this.src = this.lx.src;
     this.parenStack = [false];
     this.posOffset = opts.posOffset || 0;
@@ -210,9 +211,10 @@ export class Parser {
     if (t.t === 'foreign' && (t.v.mode === 'block' || t.v.mode === 'line')) {
       // statement-level foreign code, unless it's used as the head of an expression (e.g. `py`x` + 1`)
       if (t.v.mode === 'line' || !this.foreignContinuesAsExpr()) {
-        this.advance();
+        const token = this.advance('foreign');
         this.endStmtOpt();
-        return this.node('ForeignStmt', t, { lang: t.v.lang, jsx: t.v.jsx, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
+        if (token.v.plugin) return this.node('ExprStmt', t, { expr: this.pluginEmbed(token) });
+        return this.node('ForeignStmt', t, { lang: token.v.lang, jsx: token.v.jsx, mode: token.v.mode, code: token.v.code, line0: token.v.line0 });
       }
     }
     // expression or assignment
@@ -717,14 +719,28 @@ export class Parser {
     });
   }
 
+  pluginEmbed(t: TokenOf<'foreign'>): Extract<Expression, { type: 'LanguageEmbed' }> {
+    const plugin = this.languageRegistry?.get(t.v.lang);
+    return this.node('LanguageEmbed', t, {
+      tag: t.v.lang,
+      source: t.v.code,
+      sourceLine: (t.v.line0 || t.line) + this.lineOffset,
+      ...(t.v.sourceColumn ? { sourceColumn: t.v.sourceColumn } : {}),
+      form: t.v.mode === 'inline' ? 'inline' : t.v.mode,
+      pluginId: plugin?.id,
+      resultType: plugin?.resultType,
+    });
+  }
+
   // fn body: `=> expr`, `{ block }` or a foreign block (`py { ... }`, `r { ... }`)
   parseFnBody(): FunctionBody {
     if (this.eatOp('=>')) return { expr: this.parseExpr() };
     if (this.tok.t === 'foreign' && this.tok.v.mode === 'block') {
       const t = this.advance('foreign');
+      if (t.v.plugin) return { expr: this.pluginEmbed(t) };
       return { foreign: { lang: t.v.lang, jsx: t.v.jsx, code: t.v.code, pos: t.s, line: t.line, line0: t.v.line0 } };
     }
-    if (this.tok.t === 'id' && LANG_ALIASES[this.tok.v]) {
+    if (this.tok.t === 'id' && (LANG_ALIASES[this.tok.v] || this.languageRegistry?.get(this.tok.v))) {
       throw this.error(`expected '{' after language tag '${this.tok.v}'`);
     }
     return { block: this.parseBlock() };
@@ -1109,10 +1125,11 @@ export class Parser {
   parseUse(): Extract<Statement, { type: 'Use' }> {
     const kw = this.advance();
     let lang = 'krasl';
-    if ((this.tok.t === 'id') && LANG_ALIASES[this.tok.v]) {
+    if (this.tok.t === 'id' && (LANG_ALIASES[this.tok.v] || this.languageRegistry?.get(this.tok.v))) {
       // `use py numpy` — but `use r` alone could be a krasl module name; require something after it
       const s = this.save();
-      const alias = LANG_ALIASES[this.advance('id').v];
+      const written = this.advance('id').v;
+      const alias = LANG_ALIASES[written] || (this.languageRegistry?.get(written) ? written : undefined);
       if (alias && (this.is('str') || this.is('id') || this.is('kw'))) lang = alias;
       else this.restore(s);
     }
@@ -1406,9 +1423,13 @@ export class Parser {
       case 'languageEmbed': {
         this.advance();
         const plugin = this.languageRegistry?.get(t.v.tag);
-        return this.node('LanguageEmbed', t, { ...t.v, pluginId: plugin?.id, resultType: plugin?.resultType, sourceLine: t.v.sourceLine + this.lineOffset });
+        return this.node('LanguageEmbed', t, { ...t.v, form: 'embed', pluginId: plugin?.id, resultType: plugin?.resultType, sourceLine: t.v.sourceLine + this.lineOffset });
       }
-      case 'foreign': this.advance(); return this.node('ForeignExpr', t, { lang: t.v.lang, jsx: t.v.jsx, mode: t.v.mode, code: t.v.code, line0: t.v.line0 });
+      case 'foreign': {
+        const token = this.advance('foreign');
+        if (token.v.plugin) return this.pluginEmbed(token);
+        return this.node('ForeignExpr', t, { lang: token.v.lang, jsx: token.v.jsx, mode: token.v.mode, code: token.v.code, line0: token.v.line0 });
+      }
       case 'id': {
         // arrow lambda: x => ...
         const s = this.save();

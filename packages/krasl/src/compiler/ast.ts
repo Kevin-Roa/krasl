@@ -9,8 +9,8 @@ export interface ForeignBody {
   line0?: number;
 }
 
-interface ForeignBlock extends ForeignBody { mode: 'block' | 'line' | 'inline' }
-export interface EmbeddedSource { tag: string; source: string; sourceLine: number }
+interface ForeignBlock extends ForeignBody { mode: 'block' | 'line' | 'inline'; plugin?: boolean; sourceColumn?: number }
+export interface EmbeddedSource { tag: string; source: string; sourceLine: number; form?: 'embed' | 'block' | 'line' | 'inline' | 'file'; sourceColumn?: number }
 export interface Interpolation { expr: string; pos: number }
 interface TokenBase extends SourceLocation { s: number; e: number; nl?: boolean }
 export interface TokenValues {
