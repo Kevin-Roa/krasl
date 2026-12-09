@@ -1,6 +1,6 @@
 {
   "name": "@krasl/lang-scss",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Compile embedded SCSS to CSS",
   "type": "module",
   "exports": {
@@ -18,7 +18,7 @@
     "sass": "^1.108.2"
   },
   "peerDependencies": {
-    "@krasl/krasl": "^0.2.1"
+    "@krasl/krasl": "^0.3.0"
   },
   "engines": {
     "node": ">=20.19"
@@ -29,6 +29,6 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@krasl/krasl": "^0.2.1"
+    "@krasl/krasl": "^0.3.0"
   }
 }

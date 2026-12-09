@@ -1,6 +1,6 @@
 {
   "name": "@krasl/lang-mdx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Compile embedded MDX into components",
   "type": "module",
   "exports": {
@@ -21,7 +21,7 @@
     "source-map": "^0.7.6"
   },
   "peerDependencies": {
-    "@krasl/krasl": "^0.2.1"
+    "@krasl/krasl": "^0.3.0"
   },
   "engines": {
     "node": ">=20"
@@ -32,6 +32,6 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@krasl/krasl": "^0.2.1"
+    "@krasl/krasl": "^0.3.0"
   }
 }

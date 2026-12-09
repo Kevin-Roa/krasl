@@ -1,5 +1,16 @@
 # @krasl/mcp
 
+## 0.3.0
+
+### Minor Changes
+
+- [#3](https://github.com/Kevin-Roa/krasl/pull/3) [`42f9741`](https://github.com/Kevin-Roa/krasl/commit/42f97412b92611c6791a929b311d98e4d9020622) Thanks [@Kevin-Roa](https://github.com/Kevin-Roa)! - `krasl_check` now type-checks with the Krasl type system: type errors are diagnostics with a `code` and make the result not ok. An optional `type_check` argument picks `basic` (default), `strict` or `off`. The primer covers the type syntax.
+
+### Patch Changes
+
+- Updated dependencies [[`456f03b`](https://github.com/Kevin-Roa/krasl/commit/456f03b6ef398b3e6592a97eda35c9baee41ee46), [`8926751`](https://github.com/Kevin-Roa/krasl/commit/8926751a4874f77b4f3d4ce944bdaa9a34dd6f22), [`8317ca7`](https://github.com/Kevin-Roa/krasl/commit/8317ca79ea77024438a6b08c815342edfd94bce8)]:
+  - @krasl/krasl@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
