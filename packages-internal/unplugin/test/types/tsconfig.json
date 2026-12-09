@@ -1,7 +1,7 @@
 {
   // Type tests for the generated dist/index.d.ts of every @krasl/plugin-* package. Run `npm run build` first.
   // skipLibCheck is off so the generated declarations themselves are checked.
-  "extends": "../../../../tsconfig.base.json",
+  "extends": "@krasl/workspace-config/typescript/base.json",
   "compilerOptions": {
     "allowJs": false,
     "checkJs": false,

@@ -7,9 +7,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:tools": "tsc -p tsconfig.tools.json",
     "preview": "vite preview",
-    "test": "node --test test/language-plugins.test.mjs",
-    "typecheck": "tsc -p tsconfig.json && node scripts/check-krasl-types.mjs"
+    "test": "node --test .tools/test/language-plugins.test.js",
+    "typecheck": "tsc -p tsconfig.json && node .tools/scripts/check-krasl-types.js"
   },
   "dependencies": {
     "@krasl/lang-css": "^0.1.0",

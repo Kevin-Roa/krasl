@@ -1,46 +1,90 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalDependencies": ["tsconfig.base.json"],
-  "globalEnv": ["NODE_ENV"],
+  "globalDependencies": [
+    "packages-internal/config/typescript/*.json"
+  ],
+  "globalEnv": [
+    "NODE_ENV"
+  ],
   "envMode": "loose",
   "tasks": {
     "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
     },
     "test": {
-      "dependsOn": ["build", "^build"],
+      "dependsOn": [
+        "build",
+        "^build"
+      ],
       "cache": false
     },
     "typecheck": {
-      "dependsOn": ["^build"]
+      "dependsOn": [
+        "build",
+        "^build"
+      ]
     },
     "dev": {
-      "dependsOn": ["^build"],
+      "dependsOn": [
+        "^build"
+      ],
       "cache": false,
       "persistent": true
     },
     "@krasl/krasl#build": {
-      "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "!src/hosts/sources.js"],
-      "outputs": ["dist/**", "src/hosts/sources.js"]
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
     },
     "@krasl/mcp#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/docs/content/*.md",
+        "$TURBO_ROOT$/examples/*.krasl"
+      ],
+      "outputs": [
+        "dist/**",
+        "docs/**",
+        "examples/**"
+      ]
+    },
+    "@krasl/docs#build:tools": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/docs/content/*.md", "$TURBO_ROOT$/examples/*.krasl"],
-      "outputs": ["docs/**", "examples/**"]
+      "outputs": [".tools/**"]
     },
     "@krasl/docs#build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**"],
+      "dependsOn": ["build:tools"],
+      "outputs": [
+        "dist/**"
+      ],
       "cache": false
     },
     "@krasl/docs#test": {
-      "dependsOn": ["^build"],
+      "dependsOn": ["build:tools"],
       "cache": false
+    },
+    "@krasl/docs#typecheck": {
+      "dependsOn": ["build:tools"]
+    },
+    "@krasl/docs#dev": {
+      "dependsOn": ["build:tools"],
+      "cache": false,
+      "persistent": true
     },
     "@krasl/unplugin#test": {
       "dependsOn": [
+        "@krasl/lang-scss#build",
         "^build",
         "@krasl/plugin-esbuild#build",
         "@krasl/plugin-farm#build",
@@ -55,6 +99,7 @@
     },
     "@krasl/unplugin#typecheck": {
       "dependsOn": [
+        "@krasl/lang-scss#build",
         "^build",
         "@krasl/plugin-esbuild#build",
         "@krasl/plugin-farm#build",
@@ -65,7 +110,41 @@
         "@krasl/plugin-vite#build",
         "@krasl/plugin-webpack#build"
       ],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/plugin-*/src/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/plugin-*/src/**"
+      ]
+    },
+    "@krasl/krasl#test": {
+      "dependsOn": [
+        "build",
+        "^build",
+        "@krasl/lang-css#build",
+        "@krasl/lang-html#build",
+        "@krasl/lang-json#build",
+        "@krasl/lang-md#build",
+        "@krasl/lang-mdx#build",
+        "@krasl/lang-scss#build",
+        "@krasl/lang-svg#build",
+        "@krasl/lang-toml#build",
+        "@krasl/lang-yaml#build"
+      ],
+      "cache": false
+    },
+    "@krasl/krasl#typecheck": {
+      "dependsOn": [
+        "build",
+        "^build",
+        "@krasl/lang-css#build",
+        "@krasl/lang-html#build",
+        "@krasl/lang-json#build",
+        "@krasl/lang-md#build",
+        "@krasl/lang-mdx#build",
+        "@krasl/lang-scss#build",
+        "@krasl/lang-svg#build",
+        "@krasl/lang-toml#build",
+        "@krasl/lang-yaml#build"
+      ]
     }
   }
 }

@@ -19,8 +19,10 @@ export function qualifierBefore(a: Analysis, start: number): string[] {
   const tokens = a.tokens;
   const parts: string[] = [];
   let i = tokenIndexBefore(a, start);
-  while (tokens[i]?.t === 'op' && tokens[i].v === '.' && tokens[i - 1]?.t === 'id') {
-    parts.unshift(tokens[i - 1].v);
+  while (tokens[i]?.t === 'op' && tokens[i].v === '.') {
+    const qualifier = tokens[i - 1];
+    if (qualifier?.t !== 'id') break;
+    parts.unshift(qualifier.v);
     i -= 2;
   }
   return parts;

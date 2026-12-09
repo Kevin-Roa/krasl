@@ -1,7 +1,7 @@
 // Shared shapes of the docs site.
 //
 // Both TypeScript and Krasl use these declarations. The site checks this file with tsc and
-// checks the Krasl source against the imported types in scripts/check-krasl-types.mjs.
+// checks the Krasl source against the imported types in scripts/check-krasl-types.ts.
 //
 // Krasl's own type names (str, num, int, float, bool, list[T], dict[K, V], set[T], fn(A) -> B, nil,
 // any) are spelled the Krasl way in .krasl files; the aliases below say what they mean in TS terms.

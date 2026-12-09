@@ -1,5 +1,5 @@
 {
-  // Checks that the hand-written src/index.d.ts agrees with the JSDoc-typed implementation modules.
+  // Check the emitted public API as a consumer with skipLibCheck disabled.
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     // DOM: the MCP SDK declarations reference fetch types (HeadersInit)

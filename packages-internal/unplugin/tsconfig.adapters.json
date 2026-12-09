@@ -1,0 +1,4 @@
+{
+  "extends": "@krasl/workspace-config/typescript/base.json",
+  "include": ["../../packages/plugin-*/src/**/*.ts"]
+}

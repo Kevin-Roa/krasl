@@ -56,10 +56,10 @@ export async function startServer({ settings = {} } = {}) {
     /** write a file into the workspace (without opening it) */
     write(name, text) { const f = path.join(tmp, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return pathToFileURL(f).toString(); },
     /** open a document; resolves with its first diagnostics */
-    open(name, text, uri) {
+    open(name, text, uri, diagnosticTimeout = 8_000) {
       uri ??= api.write(name, text);
       const wait = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`no diagnostics for ${name}`)), 8000);
+        const timer = setTimeout(() => reject(new Error(`no diagnostics for ${name}`)), diagnosticTimeout);
         waiters.push({ uri, resolve: (d) => { clearTimeout(timer); resolve(d); } });
       });
       conn.sendNotification('textDocument/didOpen', { textDocument: { uri, languageId: 'krasl', version: ++version, text } });

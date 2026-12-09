@@ -4,85 +4,105 @@
   "description": "Krasl: a polyglot scripting language that fuses JavaScript, TypeScript, Python, R and Lua",
   "type": "module",
   "bin": {
-    "krasl": "bin/krasl.js"
+    "krasl": "dist/node/bin/krasl.js"
   },
-  "main": "src/index.js",
-  "types": "./src/index.d.ts",
+  "main": "dist/node/src/index.js",
+  "types": "./dist/node/src/index.d.ts",
   "sideEffects": [
-    "./src/runtime/browser.js",
-    "./src/runtime/node.js",
-    "./src/browser.js",
-    "./src/register.js",
-    "./src/index.js",
-    "./bin/*",
-    "./dist/*"
+    "./dist/node/src/runtime/browser.js",
+    "./dist/node/src/runtime/node.js",
+    "./dist/node/src/browser.js",
+    "./dist/node/src/register.js",
+    "./dist/node/src/index.js",
+    "./dist/node/bin/*",
+    "./dist/krasl.browser*.js"
   ],
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "types": "./dist/node/src/index.d.ts",
+      "default": "./dist/node/src/index.js"
     },
     "./config": {
-      "types": "./src/config.d.ts",
-      "default": "./src/config.js"
+      "types": "./dist/node/src/config.d.ts",
+      "default": "./dist/node/src/config.js"
     },
     "./language": {
-      "types": "./src/language.d.ts",
-      "default": "./src/language.js"
+      "types": "./dist/node/src/language.d.ts",
+      "default": "./dist/node/src/language.js"
     },
     "./compiler": {
-      "types": "./src/compiler/index.d.ts",
-      "default": "./src/compiler/index.js"
+      "types": "./dist/node/src/compiler/index.d.ts",
+      "default": "./dist/node/src/compiler/index.js"
     },
     "./compiler/core": {
-      "types": "./src/compiler/core.d.ts",
-      "default": "./src/compiler/compile.js"
+      "types": "./dist/node/src/compiler/compile.d.ts",
+      "default": "./dist/node/src/compiler/compile.js"
     },
     "./compiler/foreign": {
-      "types": "./src/compiler/foreign.d.ts",
-      "default": "./src/compiler/foreign.js"
+      "types": "./dist/node/src/compiler/foreign.d.ts",
+      "default": "./dist/node/src/compiler/foreign.js"
     },
     "./types": {
-      "types": "./src/types/index.d.ts",
-      "default": "./src/types/index.js"
+      "types": "./dist/node/src/types/index.d.ts",
+      "default": "./dist/node/src/types/index.js"
     },
     "./types/node": {
-      "types": "./src/types/node.d.ts",
-      "default": "./src/types/node.js"
+      "types": "./dist/node/src/types/node.d.ts",
+      "default": "./dist/node/src/types/node.js"
     },
-    "./runtime": "./src/runtime/node.js",
-    "./runtime/browser": "./src/runtime/browser.js",
-    "./runtime/browser/python": "./src/runtime/browser/python.js",
-    "./runtime/browser/r": "./src/runtime/browser/r.js",
-    "./runtime/browser/lua": "./src/runtime/browser/lua.js",
+    "./runtime": {
+      "types": "./dist/node/src/runtime/node.d.ts",
+      "default": "./dist/node/src/runtime/node.js"
+    },
+    "./runtime/browser": {
+      "types": "./dist/node/src/runtime/browser.d.ts",
+      "default": "./dist/node/src/runtime/browser.js"
+    },
+    "./runtime/browser/python": {
+      "types": "./dist/node/src/runtime/browser/python.d.ts",
+      "default": "./dist/node/src/runtime/browser/python.js"
+    },
+    "./runtime/browser/r": {
+      "types": "./dist/node/src/runtime/browser/r.d.ts",
+      "default": "./dist/node/src/runtime/browser/r.js"
+    },
+    "./runtime/browser/lua": {
+      "types": "./dist/node/src/runtime/browser/lua.d.ts",
+      "default": "./dist/node/src/runtime/browser/lua.js"
+    },
     "./register": {
-      "types": "./src/register.d.ts",
-      "default": "./src/register.js"
+      "types": "./dist/node/src/register.d.ts",
+      "default": "./dist/node/src/register.js"
     },
     "./browser": {
-      "types": "./src/browser.d.ts",
-      "default": "./src/browser.js"
+      "types": "./dist/node/src/browser.d.ts",
+      "default": "./dist/node/src/browser.js"
     },
     "./client": {
-      "types": "./client.d.ts"
+      "types": "./client.d.cts"
     },
     "./dist/*": "./dist/*",
     "./package.json": "./package.json"
   },
   "files": [
-    "bin",
-    "src",
-    "dist",
-    "client.d.ts",
+    "dist/node/bin/krasl.js",
+    "dist/node/bin/krasl.js.map",
+    "dist/node/src",
+    "dist/krasl.browser*.js",
+    "dist/chunks",
+    "client.d.cts",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/build.js",
-    "serve": "node scripts/serve.js",
-    "globals": "node scripts/build-js-globals.mjs",
+    "build": "npm run build:node && node dist/node/scripts/build.js",
+    "build:node": "tsc -p tsconfig.build.json && node dist/node/scripts/build.js --node-only",
+    "serve": "npm run build && node dist/node/scripts/serve.js",
+    "globals": "npm run build:node && node dist/node/scripts/build-js-globals.js",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test test/bridge-auth.test.js test/cli.test.js test/compiler.test.js test/config.test.js test/examples.test.js test/fixtures.test.js test/language-plugins.test.js test/lazy.test.js test/marshal.test.js test/types.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test dist/node/test/bridge-auth.test.js dist/node/test/cli.test.js dist/node/test/compiler.test.js dist/node/test/config.test.js dist/node/test/examples.test.js dist/node/test/fixtures.test.js dist/integration/test/language-plugins.test.js dist/node/test/lazy.test.js dist/node/test/marshal.test.js dist/node/test/types.test.js",
+    "prepack": "npm run build",
+    "bench": "tsc -p tsconfig.test.json && node dist/integration/bench/compiler.js"
   },
   "keywords": [
     "krasl",

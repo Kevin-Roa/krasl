@@ -11,6 +11,7 @@ Krasl is an npm-workspaces monorepo. Everything published lives under the `@kras
 | Path | Package | Published | What it is |
 |---|---|---|---|
 | `packages/krasl` | `@krasl/krasl` | npm | The language: lexer, parser, compiler, the type system (`src/types`), Node and browser runtimes, the Python/R host scripts, and the `krasl` CLI |
+| `packages-internal/config` | `@krasl/workspace-config` | no (private) | Shared TypeScript presets |
 | `packages-internal/unplugin` | `@krasl/unplugin` | no (private) | Shared bundler-plugin implementation built on [unplugin](https://github.com/unjs/unplugin) |
 | `packages/plugin-vite`, `plugin-rollup`, `plugin-rolldown`, `plugin-webpack`, `plugin-rspack`, `plugin-rsbuild`, `plugin-esbuild`, `plugin-farm` | `@krasl/plugin-*` | npm | One thin adapter package per bundler, with `@krasl/unplugin` inlined at build time |
 | `packages/mcp` | `@krasl/mcp` | npm | Model Context Protocol server: lets AI agents run, check and compile Krasl and read the docs |
@@ -40,43 +41,41 @@ npm test           # builds, then runs every workspace's tests
 
 Turborepo schedules builds, tests, type checks, and the docs dev server across the npm workspaces. Build artifacts and type-check results use Turbo's local cache. Tests run against the installed interpreters on each invocation, and docs builds rerun the example programs to capture their output.
 
-Run the CLI from the checkout with `node packages/krasl/bin/krasl.js app.krasl`, or `npm link -w @krasl/krasl` to get a global `krasl`.
+Run the CLI from the checkout with `node packages/krasl/dist/node/bin/krasl.js app.krasl`, or `npm link -w @krasl/krasl` to get a global `krasl`.
 
 ## Working on a package
 
-All commands run from the repository root. Use `npx turbo run test --filter=@krasl/unplugin` to run one workspace's tests with the builds they need. npm's `-w` option runs a workspace script directly.
+All commands run from the repository root. Use `npx turbo run build --filter=@krasl/krasl` or `npx turbo run test --filter=@krasl/unplugin` to run a workspace task with its build dependencies. The direct npm commands below assume those dependencies are already built.
 
 | Package | Build | Test | Notes |
 |---|---|---|---|
-| `@krasl/krasl` | `npm run build -w @krasl/krasl` | `npm test -w @krasl/krasl` | The build regenerates `src/hosts/sources.js` (the Python host embedded for the browser) and `dist/krasl.browser.js`. `npm run serve -w @krasl/krasl` serves the repo so you can open `examples/browser/` |
-| `@krasl/unplugin` | (none, it is inlined) | `npm test -w @krasl/unplugin` | Tests bundle real projects with every supported bundler |
+| `@krasl/krasl` | `npm run build -w @krasl/krasl` | `npm test -w @krasl/krasl` | The build emits Node JavaScript and declarations to `dist/node`, copies the Python and R hosts, and bundles the browser entry points to `dist`. `npm run serve -w @krasl/krasl` serves the repo so you can open `examples/browser/` |
+| `@krasl/unplugin` | `npm run build -w @krasl/unplugin` | `npm test -w @krasl/unplugin` | Tests bundle real projects with every supported bundler |
 | `@krasl/plugin-<name>` | `npm run build -w @krasl/plugin-vite` | covered by `@krasl/unplugin` | |
-| `@krasl/mcp` | `npm run build -w @krasl/mcp` | `npm test -w @krasl/mcp` | The build copies `apps/docs/content/*.md` and `examples/*.krasl` into the package (git-ignored) |
+| `@krasl/mcp` | `npm run build -w @krasl/mcp` | `npm test -w @krasl/mcp` | The build emits JavaScript and declarations to `dist` and copies the docs and examples into the package |
 | `@krasl/extension-vscode` | `npm run build -w @krasl/extension-vscode` | `npm test -w @krasl/extension-vscode` | See [the VS Code extension](#the-vs-code-extension) |
 | `@krasl/docs` | `npm run docs:build` | | `npm run docs:dev` for the dev server |
 
 ### Type checking
 
-The packages are plain JavaScript (ES modules), type-checked by TypeScript through JSDoc (`checkJs`). Turborepo builds the adapters before checking their generated declarations.
+Krasl, MCP, the language and bundler plugins, the VS Code extension, and the docs tooling use strict TypeScript. Turborepo builds the dependencies before checking the generated declarations.
 
 ```sh
 npm run typecheck
 ```
 
-- `tsconfig.base.json` holds the shared strict settings. Each workspace has its own `tsconfig.json` (`packages-internal/unplugin`'s also covers the `packages/plugin-*/src` files, and `apps/docs`'s covers `vite.config.js`).
-- Annotate JavaScript with JSDoc: `@param`, `@returns`, `@typedef`, and `/** @type {T} */ (expr)` casts. Prefer a precise type, a narrow cast or a small refactor over `any`; when a value is dynamic on purpose, a targeted `// @ts-expect-error <reason>` is fine. Annotations must never change behaviour.
-- `packages/krasl` turns off `noImplicitAny` (the compiler walks untyped ASTs and the runtime marshals arbitrary values between languages), but everything else in `strict` applies there too. The other packages are fully strict.
-- The public `.d.ts` files are hand-written (`packages/krasl/src/*.d.ts`, `packages/krasl/src/compiler/*.d.ts`, `packages/krasl/client.d.ts`, `packages/mcp/src/index.d.ts`, `packages-internal/unplugin/src/*.d.ts`). When you change an export, update its declaration and the type tests in `test/types/` of that package: they import the packages through their `exports` like a user would, with `skipLibCheck` off, and `packages/mcp/test/types` also checks the declarations against the JSDoc of the implementation.
+- The private `@krasl/workspace-config` package in `packages-internal/config` holds the shared TypeScript presets. Workspace `tsconfig` files specify their sources, library overrides, and output locations.
+- TypeScript emits the public declarations from the typed implementations. The bundler build includes shared option types in each public adapter. Consumer tests in `test/types/` resolve declarations through package exports and run with `skipLibCheck` disabled.
 
 ### How the bundler plugins are built
 
-The plugin logic lives once, in the private `packages-internal/unplugin`. Each `packages/plugin-<bundler>` has a tiny `src/index.js` that imports the right adapter. Its `build` script runs
+The plugin logic lives in the private `packages-internal/unplugin`. Each `packages/plugin-<bundler>` has a `src/index.ts` that imports the right adapter. Its build script runs
 
 ```sh
-node ../../packages-internal/unplugin/scripts/build-plugin.js <bundler>
+node ../../packages-internal/unplugin/dist/scripts/build-plugin.js <bundler>
 ```
 
-which bundles `src/index.js` with esbuild, **inlining `@krasl/unplugin`**, and writes a self-contained `dist/index.d.ts`. `unplugin`, `@krasl/krasl` and `node:*` stay as real imports. As a result:
+This bundles `src/index.ts` with esbuild, inlines `@krasl/unplugin`, and combines the emitted options declaration with the adapter's public signature. `unplugin`, `@krasl/krasl`, and `node:*` remain runtime imports.
 
 - the published plugins depend only on `unplugin` (and peer-depend on `@krasl/krasl`), and `@krasl/unplugin` never reaches npm;
 - after changing `packages-internal/unplugin`, run `npm run build` before trying a plugin in another project;
@@ -84,7 +83,7 @@ which bundles `src/index.js` with esbuild, **inlining `@krasl/unplugin`**, and w
 
 ### The type system
 
-The type system lives in `packages/krasl/src/types` and is exported as `@krasl/krasl/types` (and `@krasl/krasl/types/node`). It is tooling: the compiler only parses annotations into a type AST (`parseType` in `src/compiler/parser.js`) and erases them, and the runtimes never import it. `krasl check`, the language server and the MCP server all run the same checker, so a change there shows up in all three. [Architecture](apps/docs/content/architecture.md#the-type-system) describes the modules.
+The type system lives in `packages/krasl/src/types` and is exported as `@krasl/krasl/types` (and `@krasl/krasl/types/node`). It is tooling: the compiler only parses annotations into a type AST (`parseType` in `src/compiler/parser.ts`) and erases them, and the runtimes never import it. `krasl check`, the language server and the MCP server all run the same checker, so a change there shows up in all three. [Architecture](apps/docs/content/architecture.md#the-type-system) describes the modules.
 
 - Keep `basic` mode free of false positives: it may only report what is certainly wrong. Anything dynamic (foreign values, unannotated parameters, JSON) must stay `any` / `unknown`, which checks never act on.
 - `src/types/js-globals.js` (JavaScript's types, used for member checks and completion) is generated from TypeScript's lib files and `@types/node`: `npm run globals -w @krasl/krasl`.

@@ -4,29 +4,30 @@
   "description": "Model Context Protocol server for Krasl: lets AI agents run, check and compile Krasl programs and read the Krasl docs",
   "type": "module",
   "bin": {
-    "krasl-mcp": "bin/krasl-mcp.js"
+    "krasl-mcp": "dist/bin/krasl-mcp.js"
   },
-  "main": "./src/index.js",
-  "types": "./src/index.d.ts",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
     },
     "./package.json": "./package.json"
   },
   "files": [
-    "bin",
-    "src",
+    "dist/bin/krasl-mcp.js",
+    "dist/src",
     "docs",
     "examples",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "node scripts/copy-docs.js",
+    "build": "tsc -p tsconfig.build.json && node dist/scripts/copy-docs.js",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
-    "test": "node --test test/server.test.js"
+    "test": "node --test dist/test/server.test.js",
+    "prepack": "npm run build"
   },
   "keywords": [
     "krasl",

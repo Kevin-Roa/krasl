@@ -1,5 +1,10 @@
 {
-  "extends": "../../tsconfig.base.json",
-  // Also covers the src/index.js of every packages/plugin-* (each re-exports one adapter of this package).
-  "include": ["src/**/*", "scripts/**/*", "../../packages/plugin-*/src/**/*"]
+  "extends": "@krasl/workspace-config/typescript/base.json",
+  "compilerOptions": {
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "scripts/**/*.ts"
+  ]
 }

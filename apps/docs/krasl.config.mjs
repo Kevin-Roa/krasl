@@ -1,3 +1,3 @@
-import { languagePlugins } from './language-plugins.js'
+import { languagePlugins } from './.tools/language-plugins.js'
 
 export default { languagePlugins }

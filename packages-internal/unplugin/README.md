@@ -1,6 +1,6 @@
 # @krasl/unplugin (internal)
 
-The shared implementation behind the `@krasl/plugin-*` packages, built on [unplugin](https://github.com/unjs/unplugin). It is private and never published: each `packages/plugin-<bundler>` inlines it at build time with `scripts/build-plugin.js`. Users install a plugin package instead:
+The shared implementation behind `@krasl/plugin-*` is a private TypeScript workspace built on unplugin. Each public bundler package inlines it at build time with `scripts/build-plugin.ts`. [unplugin](https://github.com/unjs/unplugin)
 
 | bundler | package |
 |---|---|
@@ -24,7 +24,7 @@ User documentation: [Bundlers & browsers](../../apps/docs/content/bundlers.md) a
 - Embeds relative foreign files (`use lua "./physics.lua"`, `use py "./model.py"`, `use r "./fit.R"`) into the bundle and watches them in dev.
 - Leaves `?raw` / `?url` imports of `.krasl` files alone, so the source text can still be loaded.
 
-Options are typed in `src/options.d.ts`, which is inlined into every plugin's `dist/index.d.ts` together with `@krasl/krasl`'s config types.
+TypeScript emits the declarations from `src/options.ts`. The bundler build combines those declarations with Krasl's config types and the public adapter signature.
 
 ## Tests
 
@@ -32,4 +32,4 @@ Options are typed in `src/options.d.ts`, which is inlined into every plugin's `d
 npm test -w @krasl/unplugin
 ```
 
-The suite bundles a polyglot program (Krasl + Python + Lua + JS + JSX, plus an embedded `.lua` file) with all eight bundlers and runs each output, and checks config handling (`test/config.test.js`).
+The suite bundles a polyglot program with all eight bundlers, runs each output, and checks config handling in `test/config.test.ts`.

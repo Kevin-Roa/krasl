@@ -5,16 +5,16 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
-      "default": "./src/index.js"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./transform": {
-      "types": "./src/transform.d.ts",
-      "default": "./src/transform.js"
+      "types": "./dist/transform.d.ts",
+      "default": "./dist/transform.js"
     }
   },
   "files": [
-    "src",
+    "dist",
     "README.md"
   ],
   "dependencies": {
@@ -23,5 +23,9 @@
   "engines": {
     "node": ">=20"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  }
 }

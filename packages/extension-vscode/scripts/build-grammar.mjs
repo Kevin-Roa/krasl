@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BUILTIN_NAMES } from '../../krasl/src/compiler/builtins-list.js';
+import { BUILTIN_NAMES } from '../../krasl/dist/node/src/compiler/builtins-list.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const check = process.argv.includes('--check');

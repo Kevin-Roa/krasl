@@ -54,12 +54,13 @@ test('TypeScript imports and explicit generic call signatures in the language se
     'export function convert<T>(value: string, result: T): T[];',
     'export function convert<T>(value: number | string, result: T) { return typeof value === "string" ? [result] : result }',
   ].join('\n'));
+  // The first TypeScript import initializes the checker and loads its standard library.
   const doc = s.open('typed-import.krasl', [
     'use ts "./typed-api.ts" { type Row, convert }',
     'let bad: Row = {name: 1}',
     'let good: list[int] = convert::[int]("key", 4)',
     'print(bad, good)',
-  ].join('\n'));
+  ].join('\n'), undefined, 30_000);
   const diagnostics = await doc.wait;
   assert.deepEqual(diagnostics.filter((d) => d.severity === 1).map((d) => [d.range.start.line, d.code]), [[1, 'type-mismatch']]);
   const signature = await s.req('textDocument/signatureHelp', at(doc, '"key", 4', 7));

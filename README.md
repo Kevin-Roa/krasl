@@ -163,14 +163,14 @@ An npm-workspaces monorepo. Published packages live under the `@krasl` scope.
 Inside `packages/krasl`:
 
 ```
-bin/krasl.js              CLI (run / repl / compile / check / eval / config)
+bin/krasl.ts              CLI (run / repl / compile / check / eval / config)
 src/compiler/             lexer, parser, code generator, foreign-code scanners
 src/config/               krasl.config.* discovery and normalization
-src/runtime/core.js       builtins, operators, formatting, module contexts
-src/runtime/remote.js     generic bridge: proxies, marshalling, GC across languages
+src/runtime/core.ts       builtins, operators, formatting, module contexts
+src/runtime/remote.ts     generic bridge: proxies, marshalling, GC across languages
 src/runtime/node/         synchronous transports (pipes / worker relay)
-src/runtime/lua.js        in-process Lua 5.4 (WebAssembly)
-src/runtime/browser.js    browser runtime core; backends in src/runtime/browser/ load lazily
+src/runtime/lua.ts        in-process Lua 5.4 (WebAssembly)
+src/runtime/browser.ts    browser runtime core; backends in src/runtime/browser/ load lazily
 src/hosts/                Python and R host programs serving the bridge protocol
 test/                     unit, fixture and example tests
 ```

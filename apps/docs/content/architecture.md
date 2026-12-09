@@ -56,7 +56,7 @@ The [type system](types.md) lives in `@krasl/krasl/types` (`packages/krasl/src/t
                 (assignments, arguments, returns, members, operators, assertions, implements)
 ```
 
-The members and signatures of JavaScript's types come from `js-globals.js`, a catalog generated from TypeScript's lib `.d.ts` files and `@types/node` by `scripts/build-js-globals.mjs`.
+The members and signatures of JavaScript's types come from `js-globals.ts`, a catalog generated from TypeScript's lib `.d.ts` files and `@types/node` by `scripts/build-js-globals.ts`.
 
 ## The bridge protocol
 

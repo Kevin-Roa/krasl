@@ -38,13 +38,14 @@
     }
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "build:dev": "node scripts/build.mjs --dev",
-    "watch": "node scripts/build.mjs --watch",
+    "build": "npm run build:tools && node .tools/scripts/build.mjs",
+    "build:dev": "npm run build:tools && node .tools/scripts/build.mjs --dev",
+    "watch": "npm run build:tools && node .tools/scripts/build.mjs --watch",
+    "build:tools": "tsc -p tsconfig.tools.json",
     "grammar": "node scripts/build-grammar.mjs",
     "grammar:check": "node scripts/build-grammar.mjs --check",
-    "typecheck": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json --noEmit",
+    "test": "node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "install-local": "node scripts/install-local.mjs",
     "globals": "npm run globals -w @krasl/krasl"

@@ -53,7 +53,7 @@ The server keeps working on half-typed code. Compile errors come from the compil
 
 #### JavaScript globals
 
-Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.mjs` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.js`); run `npm run globals -w @krasl/krasl` to regenerate it.
+Krasl compiles to JavaScript, so JS globals are always available. Their completions, hovers, signatures and types come from a catalog that `scripts/build-js-globals.ts` generates from TypeScript's `lib.es2023` and `lib.dom` declarations and `@types/node`, about 1,000 globals with members for the commonly used types. It lives in the type system (`packages/krasl/src/types/js-globals.ts`); run `npm run globals -w @krasl/krasl` to regenerate it.
 
 ### Embedded languages (request forwarding)
 
@@ -130,7 +130,7 @@ The extension is the `@krasl/extension-vscode` workspace of the Krasl monorepo. 
 npm run build -w @krasl/extension-vscode          # bundle dist/extension.js + dist/server.js (minified, no source maps)
 npm run build:dev -w @krasl/extension-vscode      # same with source maps; `watch` rebuilds on change
 npm run typecheck -w @krasl/extension-vscode      # tsc --noEmit, strict
-npm test -w @krasl/extension-vscode               # build, then grammar, server and feature tests
+npm test -w @krasl/extension-vscode               # run grammar, server and feature tests against dist/
 npm run package -w @krasl/extension-vscode        # krasl-vscode-<version>.vsix in this folder
 npm run install-local -w @krasl/extension-vscode  # code --install-extension <vsix> --force
 ```

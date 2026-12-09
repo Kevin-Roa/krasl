@@ -5,12 +5,14 @@ node_modules/
 dist/
 packages/*/dist/
 apps/docs/dist/
+apps/docs/.tools/
+packages/extension-vscode/.tools/
 *.tsbuildinfo
 
 # VS Code extension packages
 *.vsix
 
-# generated copies bundled into @krasl/mcp (see packages/mcp/scripts/copy-docs.js)
+# generated copies bundled into @krasl/mcp (see packages/mcp/scripts/copy-docs.ts)
 packages/mcp/docs/
 packages/mcp/examples/
 

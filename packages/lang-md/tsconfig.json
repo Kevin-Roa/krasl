@@ -1,0 +1,14 @@
+{
+  "extends": [
+    "@krasl/workspace-config/typescript/base.json",
+    "@krasl/workspace-config/typescript/node-build.json"
+  ],
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "verbatimModuleSyntax": true
+  },
+  "include": [
+    "src/**/*.ts"
+  ]
+}

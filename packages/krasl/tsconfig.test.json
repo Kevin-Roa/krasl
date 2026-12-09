@@ -1,0 +1,15 @@
+{
+  "extends": [
+    "./tsconfig.json",
+    "@krasl/workspace-config/typescript/node-tools.json"
+  ],
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist/integration",
+    "paths": {}
+  },
+  "include": [
+    "test/language-plugins.test.ts",
+    "bench/**/*.ts"
+  ]
+}
