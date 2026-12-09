@@ -1,6 +1,6 @@
 {
   "name": "@krasl/lang-tsx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Scan and transform TSX in Krasl",
   "type": "module",
   "exports": {
@@ -14,7 +14,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@krasl/lang-jsx": "^0.1.0"
+    "@krasl/lang-jsx": "^0.1.1"
   },
   "engines": {
     "node": ">=20"

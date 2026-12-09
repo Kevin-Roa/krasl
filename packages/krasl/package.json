@@ -1,6 +1,6 @@
 {
   "name": "@krasl/krasl",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Krasl: a polyglot scripting language that fuses JavaScript, TypeScript, Python, R and Lua",
   "type": "module",
   "bin": {
@@ -123,8 +123,8 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@krasl/lang-jsx": "^0.1.0",
-    "@krasl/lang-tsx": "^0.1.0",
+    "@krasl/lang-jsx": "^0.1.1",
+    "@krasl/lang-tsx": "^0.1.1",
     "@lezer/python": "1.1.21",
     "@ts-morph/common": "0.28.1",
     "luaparse": "0.3.1",

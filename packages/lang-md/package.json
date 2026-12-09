@@ -1,6 +1,6 @@
 {
   "name": "@krasl/lang-md",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Render embedded Markdown as HTML",
   "type": "module",
   "exports": {
@@ -17,7 +17,7 @@
     "markdown-it": "^15.0.3"
   },
   "peerDependencies": {
-    "@krasl/krasl": "^0.2.1"
+    "@krasl/krasl": "^0.3.0"
   },
   "engines": {
     "node": ">=20"
@@ -28,7 +28,7 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@krasl/krasl": "^0.2.1",
+    "@krasl/krasl": "^0.3.0",
     "@types/markdown-it": "^14.2.0"
   }
 }
