@@ -40,9 +40,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # npm trusted publishing needs Node 22.14+ and npm 11.5.1+. No registry-url: that would
-      # write an .npmrc auth-token line, and there is no token. npm authenticates with the job's
-      # OIDC token and adds provenance automatically. No dependency cache in release builds.
+      # npm trusted publishing needs Node 22.14+ and npm 11.5.1+. Do not set registry-url
+      # here: setup-node would always write an .npmrc auth-token line, and an empty
+      # NODE_AUTH_TOKEN can skip OIDC. npm authenticates with the job's OIDC token first
+      # and adds provenance automatically. No dependency cache in release builds.
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -51,6 +52,21 @@ jobs:
       - run: npm install -g npm@^11.5.1
 
       - run: npm ci
+
+      # OIDC cannot create a package that does not exist yet (no trusted-publisher
+      # settings until the first version is on the registry). If NPM_TOKEN is set, write
+      # an auth-token line that npm expands from NODE_AUTH_TOKEN. npm 11.5.1+ still tries
+      # GitHub OIDC first and uses the token only when OIDC cannot authenticate.
+      - name: npm token fallback for first publishes
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' >> .npmrc
+            echo 'NPM_TOKEN is set; npm will try OIDC trusted publishing first, then this token.'
+          else
+            echo 'NPM_TOKEN is unset; publishing via OIDC trusted publishing only.'
+          fi
 
       - name: Create the release PR or publish to npm
         id: changesets
@@ -63,6 +79,8 @@ jobs:
           pr-title: Version Packages
           commit-message: 'chore: version packages'
           create-github-releases: true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   vscode:
     name: publish VS Code extension
