@@ -25,6 +25,7 @@
     },
     "typecheck": {
       "dependsOn": [
+        "build",
         "^build"
       ]
     },
@@ -58,20 +59,28 @@
         "examples/**"
       ]
     },
+    "@krasl/docs#build:tools": {
+      "dependsOn": ["^build"],
+      "outputs": [".tools/**"]
+    },
     "@krasl/docs#build": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["build:tools"],
       "outputs": [
         "dist/**"
       ],
       "cache": false
     },
     "@krasl/docs#test": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["build:tools"],
       "cache": false
+    },
+    "@krasl/docs#typecheck": {
+      "dependsOn": ["build:tools"]
+    },
+    "@krasl/docs#dev": {
+      "dependsOn": ["build:tools"],
+      "cache": false,
+      "persistent": true
     },
     "@krasl/unplugin#test": {
       "dependsOn": [
@@ -124,6 +133,7 @@
     },
     "@krasl/krasl#typecheck": {
       "dependsOn": [
+        "build",
         "^build",
         "@krasl/lang-css#build",
         "@krasl/lang-html#build",

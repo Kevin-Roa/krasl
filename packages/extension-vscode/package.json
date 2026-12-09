@@ -45,7 +45,7 @@
     "grammar": "node scripts/build-grammar.mjs",
     "grammar:check": "node scripts/build-grammar.mjs --check",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.tools.json --noEmit",
-    "test": "npm run build && node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
+    "test": "node --test test/grammar.test.mjs test/server.test.mjs test/features.test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "install-local": "node scripts/install-local.mjs",
     "globals": "npm run globals -w @krasl/krasl"

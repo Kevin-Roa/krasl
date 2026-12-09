@@ -99,10 +99,10 @@
     "build:node": "tsc -p tsconfig.build.json && node dist/node/scripts/build.js --node-only",
     "serve": "npm run build && node dist/node/scripts/serve.js",
     "globals": "npm run build:node && node dist/node/scripts/build-js-globals.js",
-    "typecheck": "npm run build:node && tsc -p tsconfig.test.json --noEmit && tsc -p test/types",
-    "test": "npm run build:node && tsc -p tsconfig.test.json && node --test dist/node/test/bridge-auth.test.js dist/node/test/cli.test.js dist/node/test/compiler.test.js dist/node/test/config.test.js dist/node/test/examples.test.js dist/node/test/fixtures.test.js dist/node/test/language-plugins.test.js dist/node/test/lazy.test.js dist/node/test/marshal.test.js dist/node/test/types.test.js",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/types",
+    "test": "tsc -p tsconfig.test.json && node --test dist/node/test/bridge-auth.test.js dist/node/test/cli.test.js dist/node/test/compiler.test.js dist/node/test/config.test.js dist/node/test/examples.test.js dist/node/test/fixtures.test.js dist/integration/test/language-plugins.test.js dist/node/test/lazy.test.js dist/node/test/marshal.test.js dist/node/test/types.test.js",
     "prepack": "npm run build",
-    "bench": "tsc -p tsconfig.test.json && node dist/node/bench/compiler.js"
+    "bench": "tsc -p tsconfig.test.json && node dist/integration/bench/compiler.js"
   },
   "keywords": [
     "krasl",

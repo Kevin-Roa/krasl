@@ -230,7 +230,7 @@ describe('output cap', () => {
 
   test('truncates large output', async () => {
     const r = await call(client, 'krasl_run', { source: 'for i in 0..1000 { print("line {i}") }' });
-    assert.equal(r.structuredContent.exitCode, 0);
+    assert.equal(r.structuredContent.exitCode, 0, r.content[0].text);
     assert.equal(r.structuredContent.stdoutTruncated, true);
     assert.ok(Buffer.byteLength(r.structuredContent.stdout) <= 200);
   });

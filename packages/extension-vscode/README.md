@@ -130,7 +130,7 @@ The extension is the `@krasl/extension-vscode` workspace of the Krasl monorepo. 
 npm run build -w @krasl/extension-vscode          # bundle dist/extension.js + dist/server.js (minified, no source maps)
 npm run build:dev -w @krasl/extension-vscode      # same with source maps; `watch` rebuilds on change
 npm run typecheck -w @krasl/extension-vscode      # tsc --noEmit, strict
-npm test -w @krasl/extension-vscode               # build, then grammar, server and feature tests
+npm test -w @krasl/extension-vscode               # run grammar, server and feature tests against dist/
 npm run package -w @krasl/extension-vscode        # krasl-vscode-<version>.vsix in this folder
 npm run install-local -w @krasl/extension-vscode  # code --install-extension <vsix> --force
 ```

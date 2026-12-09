@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const entry = process.argv[2]
   ? pathToFileURL(resolve(process.argv[2])).href
-  : new URL('../src/compiler/index.js', import.meta.url).href;
+  : import.meta.resolve('@krasl/krasl/compiler');
 const median = (samples: number[]) => samples.sort((a, b) => a - b)[Math.floor(samples.length / 2)];
 const cold = [];
 for (let i = 0; i < 7; i++) {
@@ -17,7 +17,7 @@ for (let i = 0; i < 7; i++) {
 }
 console.log(`compiler import: ${median(cold).toFixed(2)} ms`);
 
-const { compile, compileAsync }: typeof import('../src/compiler/index.js') = await import(entry);
+const { compile, compileAsync }: typeof import('@krasl/krasl/compiler') = await import(entry);
 const cases = [
   ['plain', Array.from({ length: 150 }, (_, i) => `let x${i} = ${i} + 1`).join('\n')],
   ['jsx', Array.from({ length: 50 }, (_, i) => `let x${i} = jsx> <span>demo</span>`).join('\n')],
@@ -34,7 +34,7 @@ for (const [name, source] of cases) {
 }
 
 if (!process.argv[2]) {
-  const { createLanguageRegistry } = await import('../src/language.js');
+  const { createLanguageRegistry } = await import('@krasl/krasl/language');
   const languageRegistry = createLanguageRegistry([{
     id: 'json', apiVersion: 1,
     load: async () => { const plugin = (await import('@krasl/lang-json')).default; return plugin.transform ?? await plugin.load(); },

@@ -14,15 +14,15 @@ import scss from '@krasl/lang-scss';
 import svg from '@krasl/lang-svg';
 import toml from '@krasl/lang-toml';
 import yaml from '@krasl/lang-yaml';
-import type { LanguagePlugin } from '../src/language.js';
-import type { TsTransform } from '../src/config-types.js';
-import { createLanguageRegistry } from '../src/language.js';
-import { compile, compileAsync } from '../src/compiler/index.js';
-import { compileAsync as browserCompile } from '../src/browser.js';
-import { checkSource } from '../src/types/index.js';
+import type { LanguagePlugin } from '@krasl/krasl/language';
+import type { TsTransform } from '@krasl/krasl/config';
+import { createLanguageRegistry } from '@krasl/krasl/language';
+import { compile, compileAsync } from '@krasl/krasl/compiler';
+import { compileAsync as browserCompile } from '@krasl/krasl/browser';
+import { checkSource } from '@krasl/krasl/types';
 
 const languageRegistry = createLanguageRegistry([css, html, json, md, mdx, scss, svg, toml, yaml]);
-const runtimeUrl = new URL('../src/runtime/node.js', import.meta.url).href;
+const runtimeUrl = import.meta.resolve('@krasl/krasl/runtime');
 const embed = (tag: string, source: string, quote = "'''") => `${tag}${quote}\n${source}\n${quote}`;
 function text(value: unknown): string { assert.ok(typeof value === 'string'); return value; }
 const moduleFor = (code: string): Promise<Record<string, unknown>> => import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -158,7 +158,7 @@ test('a trusted JS config enables JSON in the CLI and transitive Node imports', 
   writeFileSync(join(dir, 'krasl.config.mjs'), `import json from ${JSON.stringify(import.meta.resolve('@krasl/lang-json'))}; export default { languagePlugins: [json] };`);
   writeFileSync(join(dir, 'main.krasl'), 'use "./other.krasl" { value }\nprint(value.answer)\n');
   writeFileSync(join(dir, 'other.krasl'), `export let value = ${embed('json', '{"answer":42}')}`);
-  const cli = fileURLToPath(new URL('../bin/krasl.js', import.meta.url));
+  const cli = fileURLToPath(new URL('../../node/bin/krasl.js', import.meta.url));
   const env = { ...process.env, KRASL_CONFIG: '' };
   const run = (...args: string[]) => execFileSync(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8', env });
   assert.match(run('run', 'main.krasl'), /42/);

@@ -5,12 +5,12 @@
   "type": "module",
   "description": "The Krasl documentation site, written in Krasl (React + Vite + @krasl/plugin-vite)",
   "scripts": {
-    "dev": "npm run build:tools && vite",
-    "build": "npm run build:tools && vite build",
+    "dev": "vite",
+    "build": "vite build",
     "build:tools": "tsc -p tsconfig.tools.json",
     "preview": "vite preview",
-    "test": "npm run build:tools && node --test .tools/test/language-plugins.test.js",
-    "typecheck": "tsc -p tsconfig.json && npm run build:tools && node .tools/scripts/check-krasl-types.js"
+    "test": "node --test .tools/test/language-plugins.test.js",
+    "typecheck": "tsc -p tsconfig.json && node .tools/scripts/check-krasl-types.js"
   },
   "dependencies": {
     "@krasl/lang-css": "^0.1.0",
