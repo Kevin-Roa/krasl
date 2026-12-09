@@ -16,8 +16,9 @@ import { CodeGen } from '../src/compiler/codegen.js';
 import * as rt from '../src/runtime/node.js';
 
 // `krasl prog.krasl | head`: exit quietly when the output reader closes.
-// Node can report ECONNRESET instead of EPIPE on a socket-backed pipe.
-const brokenPipe = (e: unknown) => ['EPIPE', 'ECONNRESET', 'EOF', 'ERR_STREAM_DESTROYED'].includes(errorCode(e) ?? '');
+// Node can report ECONNRESET or ENOTCONN instead of EPIPE on a socket-backed pipe
+// (ENOTCONN is what Node 24 on macOS uses after the reader hangs up).
+const brokenPipe = (e: unknown) => ['EPIPE', 'ECONNRESET', 'ENOTCONN', 'EOF', 'ERR_STREAM_DESTROYED'].includes(errorCode(e) ?? '');
 process.stdout.on('error', (e) => { if (brokenPipe(e)) process.exit(0); throw e; });
 process.stderr.on('error', (e) => { if (!brokenPipe(e)) throw e; }); // nowhere left to report to
 
