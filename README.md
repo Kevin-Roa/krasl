@@ -4,6 +4,8 @@
 
 **Krasl is a polyglot scripting language.** It's a full language of its own, and you can drop **JavaScript, TypeScript, Python, R and Lua** into it at any level: whole packages and files, single function definitions, blocks inside a function, or one prefixed line. Variables and functions cross between languages with no glue code. Every language uses its real runtime, so every package works the way it normally does. Krasl runs in Node.js and in the browser.
 
+> This is mostly just a fun thought experiment. I don't recommend using this in an actual production environment.
+
 ```krasl
 use py numpy as np                      # a whole Python package
 let xs = [3, 1, 4, 1, 5, 9, 2, 6]
